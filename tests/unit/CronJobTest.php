@@ -163,6 +163,38 @@ final class F2000CS_Unit_CronJobTest extends F2000CS_Unit_TestCase {
 	}
 
 	/**
+	 * The cron must not run a catalog-wide transient cleanup on every run.
+	 *
+	 * @return void
+	 */
+	public function test_update_stock_does_not_cleanup_catalog_transients() {
+		$tmp = tempnam( sys_get_temp_dir(), 'f2000cs_' );
+		file_put_contents(
+			$tmp,
+			'<?xml version="1.0"?><yml_catalog><shop><offers>' .
+			'<offer id="1" available="true"><price>100</price></offer>' .
+			'</offers></shop></yml_catalog>'
+		);
+
+		update_option( 'f2000cs_url', $tmp );
+
+		Cron_Job::update_stock();
+
+		$cleanup_queries = array_values(
+			array_filter(
+				$GLOBALS['wpdb']->queries,
+				static function ( $query ) {
+					return false !== strpos( $query, '_transient_wc_' );
+				}
+			)
+		);
+
+		$this->assertSame( array(), $cleanup_queries, 'No catalog-wide transient DELETE during cron' );
+
+		unlink( $tmp );
+	}
+
+	/**
 	 * The cron_schedules filter is registered.
 	 *
 	 * @return void

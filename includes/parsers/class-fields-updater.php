@@ -69,6 +69,24 @@ class Fields_Updater extends XML_Parser {
 	 * @throws Exception If the XML file can't be opened.
 	 */
 	public function update_fields( int $offset = 0, int $limit = 1 ): array {
+		Page_Cache::begin_batch();
+
+		try {
+			return $this->run_update_fields( $offset, $limit );
+		} finally {
+			Page_Cache::end_batch();
+		}
+	}
+
+	/**
+	 * Update one chunk while the cache batch is open.
+	 *
+	 * @param int $offset Number of offers already processed in previous chunks.
+	 * @param int $limit  Number of offers to process in this chunk.
+	 * @return array{processed:int,total:int,finished:bool,updated:int,not_found:int,skipped:int}
+	 * @throws Exception If the XML file can't be opened.
+	 */
+	private function run_update_fields( int $offset = 0, int $limit = 1 ): array {
 		if ( empty( $this->fields ) ) {
 			return array(
 				'processed' => 0,
@@ -250,6 +268,7 @@ class Fields_Updater extends XML_Parser {
 
 		if ( $changed ) {
 			wc_delete_product_transients( $product_id );
+			Page_Cache::mark_changed( $product_id );
 		}
 
 		return $changed ? 'updated' : 'skipped';
@@ -520,6 +539,7 @@ class Fields_Updater extends XML_Parser {
 
 		if ( $is_variation ) {
 			$parent_id = (int) wp_get_post_parent_id( $product_id );
+
 			if ( $parent_id ) {
 				$this->sync_parent_stock_status( $parent_id );
 			}
@@ -553,6 +573,11 @@ class Fields_Updater extends XML_Parser {
 		);
 
 		$status = $instock_count > 0 ? 'instock' : 'outofstock';
+
+		if ( (string) get_post_meta( $parent_id, '_stock_status', true ) === $status ) {
+			return;
+		}
+
 		f2000cs_update_stock_status( $parent_id, $status );
 		wc_delete_product_transients( $parent_id );
 	}
@@ -578,9 +603,8 @@ class Fields_Updater extends XML_Parser {
 			return false;
 		}
 
-		$product->set_manage_stock( true );
-		$product->set_stock_quantity( $quantity );
-		$product->save();
+		f2000cs_update_stock_quantity( $product_id, $quantity );
+		wc_delete_product_transients( $product_id );
 
 		return true;
 	}

@@ -17,12 +17,42 @@ use F2000CS\XML_Stock_Updater;
 final class F2000CS_Unit_StockUpdaterTest extends F2000CS_Unit_TestCase {
 
 	/**
-	 * Reset stub state before every test.
+	 * Purge calls captured from the litespeed_purge action.
+	 *
+	 * @var array<int, array<int, string>>
+	 */
+	private $purges = array();
+
+	/**
+	 * Reset stub state and register the purge capture callback.
 	 *
 	 * @return void
 	 */
 	protected function setUp(): void {
 		parent::setUp();
+
+		$this->purges = array();
+		add_action( 'litespeed_purge', array( $this, 'capture_purge' ), 10, 1 );
+	}
+
+	/**
+	 * Remove the purge capture callback.
+	 *
+	 * @return void
+	 */
+	protected function tearDown(): void {
+		remove_filter( 'litespeed_purge', array( $this, 'capture_purge' ), 10 );
+		parent::tearDown();
+	}
+
+	/**
+	 * Capture one purge call.
+	 *
+	 * @param array<int, string> $tags Purged tags.
+	 * @return void
+	 */
+	public function capture_purge( $tags ) {
+		$this->purges[] = array_values( (array) $tags );
 	}
 
 	/**
@@ -546,6 +576,28 @@ final class F2000CS_Unit_StockUpdaterTest extends F2000CS_Unit_TestCase {
 		$this->assertSame( 'outofstock', get_post_meta( 11, '_stock_status', true ) );
 		$this->assertSame( 'outofstock', get_post_meta( 12, '_stock_status', true ) );
 		$this->assertStringNotContainsString( 'У вигрузці:', $all, 'No updates are applied from a broken feed' );
+		$this->assertSame( array( array( 'Po.11' ) ), $this->purges, 'Products taken off sale are purged once' );
+	}
+
+	/**
+	 * Products already out of stock are not rewritten or purged by a repeated broken feed.
+	 *
+	 * @return void
+	 */
+	public function test_repeated_broken_feed_leaves_out_of_stock_products_alone() {
+		update_post_meta( 11, '_stock_status', 'outofstock' );
+		update_post_meta( 12, '_stock_status', 'outofstock' );
+		$this->purges = array();
+
+		$this->run_with_feed(
+			'<?xml version="1.0"?><yml_catalog><shop><offers><offer id="1" available="true"><price>10</price></offer><offer id="2" avail',
+			'SUP_',
+			$this->supplier_rows()
+		);
+
+		$this->assertSame( array(), $this->purges, 'Nothing changed, so nothing is purged' );
+		$this->assertSame( 'outofstock', get_post_meta( 11, '_stock_status', true ) );
+		$this->assertSame( 'outofstock', get_post_meta( 12, '_stock_status', true ) );
 	}
 
 	/**
@@ -1311,17 +1363,59 @@ final class F2000CS_Unit_StockUpdaterTest extends F2000CS_Unit_TestCase {
 	}
 
 	/**
-	 * Resource cleanup flushes only the transients group, not the whole object cache.
+	 * Resource cleanup does not flush the shared/persistent object cache.
 	 *
 	 * @return void
 	 */
-	public function test_cleanup_resources_flushes_only_the_transients_group() {
+	public function test_cleanup_resources_does_not_flush_the_shared_cache() {
 		$updater = new XML_Stock_Updater( 'x.xml', 'SUP_' );
 
 		F2000CS_Test_Reflection::invoke( $updater, 'cleanup_resources' );
 
 		$this->assertSame( 0, F2000CS_Test_State::$cache_flush_calls, 'No global object-cache flush' );
-		$this->assertContains( 'transients', F2000CS_Test_State::$cache_flushed_groups );
+		$this->assertSame( array(), F2000CS_Test_State::$cache_flushed_groups, 'No shared object-cache group is flushed' );
+	}
+
+	/**
+	 * A run with no product changes must not purge anything.
+	 *
+	 * @return void
+	 */
+	public function test_unchanged_run_sends_no_purge() {
+		update_post_meta( 11, '_stock_status', 'instock' );
+		F2000CS_Test_State::$products[11] = $this->cache_product( 11, 'instock' );
+
+		$tmp = tempnam( sys_get_temp_dir(), 'f2000cs_' );
+		file_put_contents( $tmp, '<?xml version="1.0"?><yml_catalog><shop><offers><offer id="1" available="true"><price>10</price></offer></offers></shop></yml_catalog>' );
+		update_option( 'f2000cs_telegram_token_id', '123:abc' );
+		update_option( 'f2000cs_telegram_user_ids', '111' );
+		$GLOBALS['wpdb']->results_queue = array( array( (object) array( 'sku' => 'SUP_1', 'ID' => 11 ) ) );
+
+		( new XML_Stock_Updater( $tmp, 'SUP_', true ) )->update_products_stock_status();
+		unlink( $tmp );
+
+		$this->assertSame( array(), $this->purges, 'No change means no cache purge' );
+	}
+
+	/**
+	 * A stock change purges only the product page; archives refresh by TTL.
+	 *
+	 * @return void
+	 */
+	public function test_stock_change_purges_only_the_product_page() {
+		update_post_meta( 11, '_stock_status', 'outofstock' );
+		F2000CS_Test_State::$products[11] = $this->cache_product( 11, 'outofstock' );
+
+		$tmp = tempnam( sys_get_temp_dir(), 'f2000cs_' );
+		file_put_contents( $tmp, '<?xml version="1.0"?><yml_catalog><shop><offers><offer id="1" available="true"><price>10</price></offer></offers></shop></yml_catalog>' );
+		update_option( 'f2000cs_telegram_token_id', '123:abc' );
+		update_option( 'f2000cs_telegram_user_ids', '111' );
+		$GLOBALS['wpdb']->results_queue = array( array( (object) array( 'sku' => 'SUP_1', 'ID' => 11 ) ) );
+
+		( new XML_Stock_Updater( $tmp, 'SUP_', true ) )->update_products_stock_status();
+		unlink( $tmp );
+
+		$this->assertSame( array( array( 'Po.11' ) ), $this->purges, 'One exact flush, no shop or archive tags' );
 	}
 
 	/**
@@ -1559,6 +1653,76 @@ final class F2000CS_Unit_StockUpdaterTest extends F2000CS_Unit_TestCase {
 		$this->assertFalse( get_option( 'f2000cs_sync_lock_' . md5( $url ) ), 'Released after the run' );
 	}
 	/**
+	 * A WC_Product stand-in for the cache-invalidation tests.
+	 *
+	 * @param int    $id           Product ID.
+	 * @param string $stock_status Current stock status.
+	 * @return object
+	 */
+	private function cache_product( int $id, string $stock_status ) {
+		return new class( $id, $stock_status ) {
+			/**
+			 * Product ID.
+			 *
+			 * @var int
+			 */
+			private $id;
+
+			/**
+			 * Current stock status.
+			 *
+			 * @var string
+			 */
+			private $stock_status;
+
+			/**
+			 * @param int    $id           Product ID.
+			 * @param string $stock_status Stock status.
+			 */
+			public function __construct( $id, $stock_status ) {
+				$this->id           = (int) $id;
+				$this->stock_status = (string) $stock_status;
+			}
+
+			/**
+			 * @return int
+			 */
+			public function get_id() {
+				return $this->id;
+			}
+
+			/**
+			 * @return string
+			 */
+			public function get_status() {
+				return 'publish';
+			}
+
+			/**
+			 * @return string
+			 */
+			public function get_type() {
+				return 'simple';
+			}
+
+			/**
+			 * @param string $type Type.
+			 * @return bool
+			 */
+			public function is_type( $type ) {
+				return 'simple' === $type;
+			}
+
+			/**
+			 * @return string
+			 */
+			public function get_stock_status() {
+				return $this->stock_status;
+			}
+		};
+	}
+
+	/**
 	 * A WC_Product stand-in for quantity writes: reads stock props from post meta and
 	 * fails the test if save() is called (save() fires every product hook on the site).
 	 *
@@ -1611,5 +1775,21 @@ final class F2000CS_Unit_StockUpdaterTest extends F2000CS_Unit_TestCase {
 		$this->assertFalse( F2000CS_Test_Reflection::invoke( $updater, 'update_product_quantity', array( $product, 36 ) ), 'Same quantity: nothing written' );
 		$this->assertTrue( F2000CS_Test_Reflection::invoke( $updater, 'update_product_quantity', array( $product, -2 ) ) );
 		$this->assertSame( '0', (string) get_post_meta( 41, '_stock', true ), 'Never negative' );
+	}
+
+	/**
+	 * A quantity-only change must not purge the shop or category archives.
+	 *
+	 * @return void
+	 */
+	public function test_quantity_change_purges_only_the_product_page() {
+		$updater = new XML_Stock_Updater( 'http://shop.test/feed.xml', 'SUP_', false, array(), true );
+		$product = $this->quantity_product( 41 );
+
+		update_post_meta( 41, '_manage_stock', 'yes' );
+		update_post_meta( 41, '_stock', '5' );
+
+		$this->assertTrue( F2000CS_Test_Reflection::invoke( $updater, 'update_product_quantity', array( $product, 6 ) ) );
+		$this->assertSame( array( array( 'Po.41' ) ), $this->purges );
 	}
 }

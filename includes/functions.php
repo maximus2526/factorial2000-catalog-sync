@@ -1520,8 +1520,13 @@ function f2000cs_clear_all_background_events() {
 add_action(
 	'f2000cs_single_update_event',
 	function ( $xml_url, $sku_prefix = '' ) {
-		if ( ! empty( $xml_url ) ) {
-			f2000cs_cleanup_wc_transients();
+		if ( empty( $xml_url ) ) {
+			return;
+		}
+
+		\F2000CS\Page_Cache::begin_batch();
+
+		try {
 			// The slot this URL belongs to decides the price and quantity rules (0: none).
 			$slot    = 0;
 			$highest = f2000cs_get_highest_saved_supplier_slot();
@@ -1540,8 +1545,8 @@ add_action(
 			if ( f2000cs_decrement_background_batch_counter() <= 0 ) {
 				f2000cs_after_stock_update_complete();
 			}
-
-			f2000cs_cleanup_wc_transients( true );
+		} finally {
+			\F2000CS\Page_Cache::end_batch();
 		}
 	},
 	10,

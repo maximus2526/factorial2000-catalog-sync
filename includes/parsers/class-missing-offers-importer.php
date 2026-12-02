@@ -115,6 +115,24 @@ class Missing_Offers_Importer extends XML_Parser {
 	 * @return array{products:int,variations:int,left:int}
 	 */
 	public function import_missing( array $skus, int $limit, float $deadline = 0 ): array {
+		\F2000CS\Page_Cache::begin_batch();
+
+		try {
+			return $this->run_import_missing( $skus, $limit, $deadline );
+		} finally {
+			\F2000CS\Page_Cache::end_batch();
+		}
+	}
+
+	/**
+	 * Import the given offers while the cache batch is open.
+	 *
+	 * @param string[] $skus     Offer ids without prefix that matched no product.
+	 * @param int      $limit    Max groups / single offers to handle in this call.
+	 * @param float    $deadline Unix time to stop by (0 = no limit).
+	 * @return array{products:int,variations:int,left:int}
+	 */
+	private function run_import_missing( array $skus, int $limit, float $deadline = 0 ): array {
 		$result = array(
 			'products'   => 0,
 			'variations' => 0,
@@ -144,6 +162,7 @@ class Missing_Offers_Importer extends XML_Parser {
 
 			foreach ( $created as $sku => $id ) {
 				$registry[ (string) $sku ] = time();
+				\F2000CS\Page_Cache::mark_changed( (int) $id );
 
 				if ( 'product_variation' === get_post_type( $id ) ) {
 					++$result['variations'];
@@ -308,8 +327,9 @@ class Missing_Offers_Importer extends XML_Parser {
 	}
 
 	/**
-	 * Offers that must not be created again: this importer made them before and the
-	 * owner deleted them, or they sit in the trash.
+	 * Offers that must not be created: this importer made them before and the owner
+	 * deleted them, or a product with the SKU exists in a status the stock sync does
+	 * not look at (trash, pending review, scheduled).
 	 *
 	 * @param string[] $skus Offer ids without prefix (none of them is on the site).
 	 * @return array<string,bool>
@@ -318,7 +338,7 @@ class Missing_Offers_Importer extends XML_Parser {
 		$registry = (array) get_option( self::REGISTRY_OPTION . $this->slot, array() );
 		$rejected = array_intersect_key( array_fill_keys( $skus, true ), $registry );
 
-		foreach ( $this->trashed_skus( $skus ) as $sku ) {
+		foreach ( $this->hidden_skus( $skus ) as $sku ) {
 			$rejected[ (string) $sku ] = true;
 		}
 
@@ -326,12 +346,14 @@ class Missing_Offers_Importer extends XML_Parser {
 	}
 
 	/**
-	 * Offer ids (without prefix) whose product or variation is in the trash.
+	 * Offer ids (without prefix) held by a product or variation the stock sync does not
+	 * see: in the trash, pending review or scheduled. Creating them again would make a
+	 * second product with the same SKU.
 	 *
 	 * @param string[] $skus Offer ids without prefix.
 	 * @return string[]
 	 */
-	protected function trashed_skus( array $skus ): array {
+	protected function hidden_skus( array $skus ): array {
 		global $wpdb;
 
 		$prefix  = (string) $this->sku_prefix;
@@ -351,7 +373,7 @@ class Missing_Offers_Importer extends XML_Parser {
 				$wpdb->prepare(
 					"SELECT pm.meta_value FROM {$wpdb->posts} p
 					INNER JOIN {$wpdb->postmeta} pm ON p.ID = pm.post_id AND pm.meta_key = '_sku'
-					WHERE p.post_type IN ('product', 'product_variation') AND p.post_status = 'trash'
+					WHERE p.post_type IN ('product', 'product_variation') AND p.post_status IN ('trash', 'pending', 'future')
 					AND pm.meta_value IN ($placeholders)",
 					$prefixed
 				)

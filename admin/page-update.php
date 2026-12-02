@@ -205,6 +205,7 @@ function f2000cs_handle_action() {
 					: __( 'Досягнуто денного ліміту оновлень.', 'factorial2000-catalog-sync' ),
 				'error'
 			);
+			set_transient( 'settings_errors', get_settings_errors(), 30 );
 			wp_safe_redirect( add_query_arg( 'settings-updated', 'true', wp_get_referer() ) );
 			exit;
 		}
@@ -266,6 +267,8 @@ function f2000cs_handle_action() {
 					@set_time_limit( 600 );
 				}
 
+				\F2000CS\Page_Cache::begin_batch();
+
 				try {
 
 					$success_count = 0;
@@ -315,6 +318,8 @@ function f2000cs_handle_action() {
 						__( 'Помилка оновлення наявності: ', 'factorial2000-catalog-sync' ) . $e->getMessage(),
 						'error'
 					);
+				} finally {
+					\F2000CS\Page_Cache::end_batch();
 				}
 
 				// Do NOT schedule any cron tasks here - we want to run just once
@@ -344,6 +349,9 @@ function f2000cs_handle_action() {
 		);
 	}
 
+	// admin-post.php is not options.php: without this transient settings_errors()
+	// on the next page has nothing to show, so the run result would be lost.
+	set_transient( 'settings_errors', get_settings_errors(), 30 );
 	wp_safe_redirect( add_query_arg( 'settings-updated', 'true', wp_get_referer() ) );
 	exit;
 }

@@ -48,6 +48,7 @@ if ( ! defined( 'F2000CS_FS_PUBLIC_KEY' ) ) {
 }
 
 require_once __DIR__ . '/../includes/functions.php';
+require_once __DIR__ . '/../includes/class-page-cache.php';
 require_once __DIR__ . '/../includes/class-cron-job.php';
 require_once __DIR__ . '/../includes/class-licensing.php';
 require_once __DIR__ . '/../includes/pro-features.php';

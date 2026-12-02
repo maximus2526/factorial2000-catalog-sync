@@ -14,7 +14,8 @@ function f2000cs_render_support_widget() {
 	$monobank    = 'https://send.monobank.ua/jar/8CiFBAfJKK';
 	$issues_url  = 'https://github.com/maximus2526/factorial2000-catalog-sync/issues';
 	?>
-	<div id="f2000cs-support" class="f2000cs-support">
+	<?php // Collapsed to a small button until opened: an open panel would cover the page's controls. ?>
+	<div id="f2000cs-support" class="f2000cs-support is-collapsed">
 		<div class="f2000cs-support__panel" role="dialog" aria-labelledby="f2000cs-support-title">
 			<div class="f2000cs-support__header">
 				<h2 id="f2000cs-support-title" class="f2000cs-support__title">

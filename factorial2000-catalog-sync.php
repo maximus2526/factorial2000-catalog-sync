@@ -1,7 +1,7 @@
 <?php
 /**
  * Plugin Name:       Factorial2000 Catalog Sync for Prom.ua
- * Description:       Імпорт і синхронізація товарів WooCommerce з XML постачальників (YML/Prom.ua): оновлення наявності й цін за розкладом, імпорт простих і варіативних товарів з фото, атрибутами й категоріями, SKU-префікси, конвертація валют, Telegram-сповіщення. Pro: кілька постачальників, часті оновлення, коригування цін і кількість, оновлення окремих полів, обробка зображень, редактор вигрузок XML, вигрузка товарів сайту на Prom.ua з автооновленням. Free назавжди + Pro-тріал 14 днів без карти.
+ * Description:       Імпорт і синхронізація товарів WooCommerce з XML постачальників (YML/Prom.ua): оновлення наявності й цін за розкладом, імпорт простих і варіативних товарів з фото, атрибутами й категоріями, SKU-префікси, конвертація валют, коригування цін, Telegram-сповіщення. Pro: кілька постачальників, часті оновлення, кількість на складі, оновлення окремих полів, обробка зображень, редактор вигрузок XML, вигрузка товарів сайту на Prom.ua з автооновленням. Free назавжди + Pro-тріал 14 днів без карти.
  * Version:           0.7.10
  * Requires at least: 5.8
  * Requires PHP:      7.4
@@ -12,7 +12,7 @@
  * License URI:       https://www.gnu.org/licenses/gpl-2.0.html
  * Text Domain:       factorial2000-catalog-sync
  *
- * @fs_premium_only /includes/pro-features.php, /admin/pro-settings.php, /includes/class-image-processor.php, /includes/class-buy-on-prom.php, /assets/css/buy-on-prom.css, /includes/class-xml-editor.php, /includes/class-xml-export-filter.php, /includes/trait-xml-rebuilder.php, /includes/parsers/class-fields-updater.php, /includes/parsers/class-missing-offers-importer.php, /admin/xml-editor.php, /admin/images-settings.php, /admin/page-export.php, /assets/js/admin-xml-editor.js, /includes/marketplace/, /admin/page-marketplaces.php, /assets/js/admin-marketplaces.js, /assets/css/admin-marketplaces.css, /admin/prom-category-field.php, /admin/class-prom-term-values-admin.php, /assets/js/admin-prom-category.js, /assets/js/admin-prom-term-values.js
+ * @fs_premium_only /includes/pro-features.php, /admin/pro-settings.php, /includes/class-image-processor.php, /includes/class-buy-on-prom.php, /assets/css/buy-on-prom.css, /includes/class-xml-editor.php, /includes/class-xml-export-filter.php, /includes/trait-xml-rebuilder.php, /includes/parsers/class-fields-updater.php, /includes/parsers/class-missing-offers-importer.php, /admin/xml-editor.php, /admin/images-settings.php, /admin/page-export.php, /assets/js/admin-xml-editor.js, /includes/marketplace/, /admin/page-marketplaces.php, /assets/js/admin-marketplaces.js, /assets/css/admin-marketplaces.css, /admin/prom-category-field.php, /admin/class-prom-term-values-admin.php, /assets/js/admin-prom-category.js, /assets/css/admin-prom-category.css, /assets/css/admin-export.css, /assets/js/admin-prom-term-values.js
  */
 
 defined( 'ABSPATH' ) || exit;
@@ -50,6 +50,7 @@ if ( function_exists( 'f2000cs_fs' ) ) {
 	define( 'F2000CS_URL', plugin_dir_url( __FILE__ ) );
 	define( 'F2000CS_BASENAME', plugin_basename( __FILE__ ) );
 
+	require_once F2000CS_PATH . 'includes/class-page-cache.php';
 	require_once F2000CS_PATH . 'includes/class-cron-job.php';
 	require_once F2000CS_PATH . 'includes/class-stock-updater.php';
 	require_once F2000CS_PATH . 'includes/parsers/class-xml-parser.php';

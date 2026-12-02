@@ -277,6 +277,31 @@ final class F2000CS_Unit_FunctionsTest extends F2000CS_Unit_TestCase {
 	}
 
 	/**
+	 * A one-shot background update must not run a catalog-wide transient cleanup.
+	 *
+	 * @return void
+	 */
+	public function test_single_update_event_does_not_cleanup_catalog_transients() {
+		$tmp = tempnam( sys_get_temp_dir(), 'f2000cs_' );
+		file_put_contents( $tmp, '<?xml version="1.0"?><yml_catalog><shop><offers></offers></shop></yml_catalog>' );
+
+		do_action( 'f2000cs_single_update_event', $tmp, 'SUP_' );
+
+		$cleanup_queries = array_values(
+			array_filter(
+				$GLOBALS['wpdb']->queries,
+				static function ( $query ) {
+					return false !== strpos( $query, '_transient_wc_' );
+				}
+			)
+		);
+
+		$this->assertSame( array(), $cleanup_queries, 'No catalog-wide transient DELETE in a one-shot update' );
+
+		unlink( $tmp );
+	}
+
+	/**
 	 * Cleaning transients issues DELETE queries against the options table.
 	 *
 	 * @return void

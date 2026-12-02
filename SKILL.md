@@ -1,7 +1,7 @@
 # Factorial2000 Catalog Sync — Агентський скіл
 
-> Остання актуальна версія: **0.7.0**
-> Тестове покриття: **306 тестів / 3238 асертів** + `bin/simulate-free-build.php` (free/pro smoke), PHPCS чистий у всіх файлах.
+> Остання актуальна версія: **0.7.10** (оновлено 02.12.2026)
+> Тестове покриття: **710 тестів / 16 319 асертів** + `bin/simulate-free-build.php` (free/pro smoke, 64/64), PHPCS чистий у всіх файлах.
 
 Цей документ — **обов'язковий до прочитання** перед будь-якими змінами в репозиторії.
 Порушення конвенцій, описаних тут, зламають тести, білд і сумісність з wp.org.
@@ -10,7 +10,7 @@
 
 ## 1. Про проект
 
-**WordPress-плагін** для імпорту товарів із Prom.ua XML/YML, синхронізації залишків і цін, фільтрації вигрузок та Telegram-сповіщень.
+**WordPress-плагін** для імпорту товарів із Prom.ua XML/YML, синхронізації залишків і цін, фільтрації вигрузок та Telegram-сповіщень. У Pro — фіди для маркетплейсів (Prom.ua, ROZETKA, Google Merchant Center) і додавання нових товарів із вигрузки постачальника.
 
 | Параметр | Значення |
 |----------|----------|
@@ -40,14 +40,24 @@ factorial2000-catalog-sync/
 │   ├── class-cron-job.php           — Cron_Job: розклад + update_stock()
 │   ├── class-licensing.php          — Freemius + Free/Pro гейти + захист опцій
 │   ├── class-stock-updater.php      — XML_Stock_Updater: оновлення стоку/цін з фіду (cron)
+│   ├── class-page-cache.php         — Page_Cache: пакетне очищення кешу LiteSpeed / WP Rocket лише змінених товарів, TTL магазину
+│   ├── class-buy-on-prom.php        — Buy_On_Prom (Pro): кнопка «Купити на Prom» на сторінці товару
+│   ├── trait-xml-rebuilder.php      — Спільна перебудова XML для Export_Filter / Editor (Pro)
+│   ├── freemius-uk-i18n*.php        — Український переклад рядків Freemius
 │   ├── class-xml-export-filter.php  — XML_Export_Filter: вилучення існуючих товарів із XML
 │   ├── class-xml-editor.php         — XML_Editor: фільтрація за категоріями/оферами + умови
 │   ├── pro-features.php             — Pro (premium-only): quantity, інтервали, low-instock, download-проксі
 │   ├── class-image-processor.php    — Image_Processor (Pro): resize/convert/optimize зображень
 │   ├── class-frontend-display.php   — Frontend_Display: vendor code у футері для адмінів
+│   ├── marketplace/                 — Pro: фіди маркетплейсів (див. 3.2)
+│   │   ├── class-prom-feed.php, class-prom-variations.php, class-prom-*.php — Prom.ua YML
+│   │   ├── class-rozetka-feed.php   — ROZETKA YML (валюта+курс, унікальні назви, дозволений HTML, EAN/вага/габарити)
+│   │   ├── class-google-merchant-feed.php — Google Merchant Center RSS 2.0
+│   │   └── class-marketplace-{feed,registry,job,storage,wc-source,fields,form,cli,text,category-tree}.php
 │   └── parsers/
 │       ├── class-xml-parser.php     — XML_Parser: повний імпорт (прості + варіативні продукти)
-│       └── class-fields-updater.php — Fields_Updater: оновлення окремих полів товарів
+│       ├── class-fields-updater.php — Fields_Updater (Pro): оновлення окремих полів товарів
+│       └── class-missing-offers-importer.php — Pro: нові товари/варіації з вигрузки постачальника (приватні)
 │
 ├── admin/                           — Інтерфейс адмінки (тестується через AdminSmokeTest + AdminSourceTest)
 │   ├── admin-menu.php               — Реєстрація меню
@@ -58,16 +68,25 @@ factorial2000-catalog-sync/
 │   ├── page-import.php              — Сторінка «Імпорт XML» + AJAX
 │   ├── page-export.php              — Сторінка «Налаштування вигрузки» + фільтр
 │   ├── xml-editor.php               — Модуль «Редактор вигрузок XML»: картка + AJAX
+│   ├── page-marketplaces.php        — Pro: сторінка «Маркетплейси»
+│   ├── page-docs.php                — Вбудована документація
+│   ├── images-settings.php, prom-category-field.php, class-prom-term-values-admin.php — Pro
+│   ├── support-widget.php           — Плаваючий віджет підтримки (згорнутий за замовчуванням)
 │   ├── pro-settings.php             — Pro (premium-only): Pro-опції, поля карток, інтервал, «Оновити окремі поля»
 │   └── premium-upsell.php           — Заглушки free-збірки замість Pro-функцій
 │
 ├── assets/
-│   ├── css/admin-settings.css       — Всі стилі адмінки (BEM)
+│   ├── css/
+│   │   ├── admin-settings.css       — Спільні стилі сторінок плагіна (BEM)
+│   │   ├── admin-global.css         — Free: notice «встановіть Pro-збірку» (всі екрани адмінки)
+│   │   ├── admin-export.css, admin-marketplaces.css, admin-prom-category.css, buy-on-prom.css — Pro
+│   │   └── admin-docs.css, admin-support.css, frontend-vendor.css
 │   └── js/
 │       ├── admin-settings.js        — Постачальники, Pro-блокування, слайдери, trial countdown
 │       ├── admin-import.js          — Імпорт/аналіз/update-fields
 │       ├── admin-xml-editor.js      — Редактор вигрузок (3-колонковий UI)
-│       └── admin-support.js         — Віджет підтримки
+│       ├── admin-support.js         — Віджет підтримки
+│       └── admin-marketplaces.js, admin-prom-category.js, admin-prom-term-values.js — Pro
 │
 ├── freemius/                        — SDK (НЕ РЕДАГУВАТИ)
 │
@@ -93,7 +112,11 @@ factorial2000-catalog-sync/
 │       ├── XmlEditorTest            — Категорії, офери, умови, генерація XML
 │       ├── ImageProcessorTest       — Pro-обробка зображень
 │       ├── AdminSourceTest          — Source-level: AJAX nonce, cap, settings keys, menu
-│       └── AdminSmokeTest           — Виконання: рендер сторінок, реєстрація опцій, enqueue
+│       ├── AdminSmokeTest           — Виконання: рендер сторінок, реєстрація опцій, enqueue
+│       ├── Marketplace*Test, Prom*Test — фіди маркетплейсів (MarketplaceRozetkaFeedTest — ROZETKA)
+│       ├── MissingOffers*Test       — нові товари з вигрузки
+│       ├── PageCacheTest            — очищення кешу LiteSpeed / WP Rocket
+│       └── …                        — повний список: tests/unit/
 │
 ├── composer.json                    — dev: PHPUnit 12, PHPCS, WPCS, PHPCompatibility
 ├── package.json                     — Gulp + inquirer + archiver + semver
@@ -116,12 +139,12 @@ factorial2000-catalog-sync/
 
 ### 3.2 Free vs Pro
 
-- `f2000cs_is_pro()` → `true` коли: оплачена ліцензія Freemius **АБО** Freemius trial (14 днів, без карти) **АБО** `F2000CS_FORCE_PRO` / фільтр `f2000cs_is_pro`.
+- `f2000cs_is_pro()` → `true` коли: оплачена ліцензія Freemius **АБО** Freemius trial (14 днів, без карти) **АБО** `F2000CS_FORCE_PRO` / фільтр `f2000cs_is_pro`. **Але** без Pro-коду (`! f2000cs_has_premium_code()`, free-збірка wp.org) завжди `false`: ні ліцензія, ні константа, ні фільтр не знімають обмежень Free (правило wp.org про код, що розблоковується).
 - Free: 1 постачальник (+grandfathered), автооновлення раз на добу + 3 ручні запуски/добу (`F2000CS_FREE_DAILY_UPDATES`), price adjust доступний, без quantity, без variable-low-instock rule.
-- Pro-гейти: і фізичні (`f2000cs_register_pro_option_guards` + `pre_update_option` фільтри), і UI (`disabled` + бейджі).
+- Pro-гейти: і фізичні (`f2000cs_register_pro_option_guards` + `pre_update_option` фільтри), і UI (`disabled` + бейджі). Пункти меню Pro-сторінок у Free — звичайні посилання з бейджем «Pro», що ведуть на заглушку з `premium-upsell.php` (не блокувати їх JS-ом).
 - Trial = Pro за функціоналом.
-- **Маркетплейси (Pro, 0.7.0):** `includes/marketplace/` — `Marketplace_Feed` (абстракція фіду: `fields/head/tail/process_unit`), `Prom_Feed` + `Prom_Variations` (порт `wc_to_prom_yml.py`, правила різновидів Prom), `Marketplace_Registry` (реєстр + налаштування, фільтр `f2000cs_marketplace_feeds` для Rozetka/Hotline), `Marketplace_WC_Source` (WooCommerce → рядки у форматі WC CSV → «units»), `Marketplace_Job` (чанкова збірка зі станом в опції, атомарна заміна файлу, блокування, WP-Cron, WP-CLI; опція фіду `after_sync` — після `f2000cs_stock_update_complete` ставить одноразову подію `f2000cs_marketplace_after_sync` на перезбірку), `Marketplace_Storage` (uploads/f2000cs-feeds, токен у назві). Сторінка `admin/page-marketplaces.php`. Звірка з оригіналом: `php -d memory_limit=3G tests/integration/prom-golden-compare.php <csv> <yml> <config.json>` (на 13 тис. рядків — 10871 офер і 96 категорій збігаються побайтово).
-- **Дві збірки (з 0.7.0):** Pro-модулі — `pro-features.php` (логіка: коригування цін, кількість, інтервали й `cron_schedules`, правило variable-low-instock, download-проксі вигрузок), `admin/pro-settings.php` (Pro-налаштування й поля, вкладка «Оновити окремі поля» + AJAX), `class-image-processor.php`, `class-xml-editor.php`, `class-xml-export-filter.php`, `trait-xml-rebuilder.php`, `parsers/class-fields-updater.php`, `admin/xml-editor.php`, `admin/images-settings.php`, `admin/page-export.php`, `assets/js/admin-xml-editor.js`, `includes/marketplace/`, `admin/page-marketplaces.php`, `assets/js/admin-marketplaces.js` — перелічені в `@fs_premium_only` у шапці головного файлу; Freemius вирізає їх із безкоштовної збірки (wp.org). Збірка визначається наявністю файлу (`f2000cs_has_premium_code()`), від цього залежать `is_premium` у `fs_dynamic_init` і `f2000cs_is_pro()` (ліцензія без Pro-збірки нічого не відкриває; показується notice). У безкоштовній збірці `admin/premium-upsell.php` дає заглушки (`f2000cs_render_import_images_panel`, `f2000cs_export_page`, `f2000cs_interval_render`, `f2000cs_render_supplier_*`, `f2000cs_render_update_fields_panel` …). Free-код звертається до Pro-логіки лише через фільтри з безпечним дефолтом (`f2000cs_price_adjust_settings`, `f2000cs_adjust_feed_price`, `f2000cs_supplier_updates_stock_qty`, `f2000cs_import_stock_qty_allowed`, `f2000cs_effective_update_interval`, дія `f2000cs_stock_update_complete`, `f2000cs_register_schedule_fields`) — Pro-логіку в free-файли не додавайте. Нові Pro-файли додавайте в `@fs_premium_only` і лише під `if ( f2000cs_has_premium_code() )`. `Cron_Job::sync_schedule()` (на `init`) тримає подію cron на ефективному інтервалі; зупинений cron не перезапускає.
+- **Маркетплейси (Pro, 0.7.0):** `includes/marketplace/` — `Marketplace_Feed` (абстракція фіду: `fields/head/tail/process_unit`), `Prom_Feed` + `Prom_Variations` (порт `wc_to_prom_yml.py`, правила різновидів Prom), `Rozetka_Feed`, `Google_Merchant_Feed`, `Marketplace_Registry` (реєстр + налаштування, фільтр `f2000cs_marketplace_feeds` для нових фідів, напр. Hotline), `Marketplace_WC_Source` (WooCommerce → рядки у форматі WC CSV → «units»), `Marketplace_Job` (чанкова збірка зі станом в опції, атомарна заміна файлу, блокування, WP-Cron, WP-CLI; опція фіду `after_sync` — після `f2000cs_stock_update_complete` ставить одноразову подію `f2000cs_marketplace_after_sync` на перезбірку), `Marketplace_Storage` (uploads/f2000cs-feeds, токен у назві). Сторінка `admin/page-marketplaces.php`. Звірка з оригіналом: `php -d memory_limit=3G tests/integration/prom-golden-compare.php <csv> <yml> <config.json>` (на 13 тис. рядків — 10871 офер і 96 категорій збігаються побайтово).
+- **Дві збірки (з 0.7.0):** Pro-модулі — `pro-features.php` (логіка: коригування цін, кількість, інтервали й `cron_schedules`, правило variable-low-instock, download-проксі вигрузок), `admin/pro-settings.php` (Pro-налаштування й поля, вкладка «Оновити окремі поля» + AJAX), `class-image-processor.php`, `class-xml-editor.php`, `class-xml-export-filter.php`, `trait-xml-rebuilder.php`, `parsers/class-fields-updater.php`, `admin/xml-editor.php`, `admin/images-settings.php`, `admin/page-export.php`, `assets/js/admin-xml-editor.js`, `includes/marketplace/`, `admin/page-marketplaces.php`, `assets/js/admin-marketplaces.js` та інші — **актуальний повний список лише в `@fs_premium_only` у шапці головного файлу** (там же Pro-CSS: `admin-export.css`, `admin-marketplaces.css`, `admin-prom-category.css`, `buy-on-prom.css`); Freemius вирізає їх із безкоштовної збірки (wp.org). Збірка визначається наявністю файлу (`f2000cs_has_premium_code()`), від цього залежать `is_premium` у `fs_dynamic_init` і `f2000cs_is_pro()` (ліцензія без Pro-збірки нічого не відкриває; показується notice). У безкоштовній збірці `admin/premium-upsell.php` дає заглушки (`f2000cs_render_import_images_panel`, `f2000cs_export_page`, `f2000cs_interval_render`, `f2000cs_render_supplier_*`, `f2000cs_render_update_fields_panel` …). Free-код звертається до Pro-логіки лише через фільтри з безпечним дефолтом (`f2000cs_price_adjust_settings`, `f2000cs_adjust_feed_price`, `f2000cs_supplier_updates_stock_qty`, `f2000cs_import_stock_qty_allowed`, `f2000cs_effective_update_interval`, дія `f2000cs_stock_update_complete`, `f2000cs_register_schedule_fields`) — Pro-логіку в free-файли не додавайте. Нові Pro-файли додавайте в `@fs_premium_only` і лише під `if ( f2000cs_has_premium_code() )`. `Cron_Job::sync_schedule()` (на `init`) тримає подію cron на ефективному інтервалі; зупинений cron не перезапускає.
 - Перевірка розділення: `php bin/simulate-free-build.php` (CI теж) — збирає free/pro копії, лінтить і ганяє `tests/integration/free-build-smoke.php`; `PluginMetaTest` стереже список і умовні `require_once`.
 
 ### 3.3 Інструменти роботи з XML (5 різних)
@@ -134,9 +157,13 @@ factorial2000-catalog-sync/
 | `XML_Export_Filter` | **Вилучення існуючих** товарів із XML | page-export форма |
 | `XML_Editor` | **Вибіркова фільтрація** з умовами | page-export редактор |
 
+### 3.3.1 Нові товари з вигрузки (Pro)
+
+Опція постачальника `f2000cs_import_missing_N`. Після sync `XML_Stock_Updater::import_missing_offers()` віддає ненайдені SKU у фільтр `f2000cs_import_missing_offers` разом із `xml_file` — локальною копією фіду, яку вже розібрав цей запуск (повторно фід не качається). `Missing_Offers_Importer` створює прості товари й варіативні групи **приватними**, нову варіацію додає до наявного товару групи; `available="false"` не створює; SKU товарів у кошику, на модерації (`pending`) чи запланованих (`future`) повторно не створює (`hidden_skus`).
+
 ### 3.4 Cron-потік
 
-`f2000cs_update_stock_cron` → `Cron_Job::update_stock()` → перебирає активні URL → `XML_Stock_Updater` на кожен → `f2000cs_after_stock_update_complete()` → дія `f2000cs_stock_update_complete` (Pro: low-instock правило + Telegram у `pro-features.php`; перезбірка фідів маркетплейсів з опцією `after_sync`).
+`f2000cs_update_stock_cron` → `Cron_Job::update_stock()` → `Page_Cache::begin_batch()` → перебирає активні URL → `XML_Stock_Updater` на кожен → `Page_Cache::end_batch()` (одне очищення кешу змінених товарів) → `f2000cs_after_stock_update_complete()` → дія `f2000cs_stock_update_complete` (Pro: low-instock правило + Telegram у `pro-features.php`; перезбірка фідів маркетплейсів з опцією `after_sync`).
 Фоновий sync: `f2000cs_single_update_event` (one-shot) + `f2000cs_bg_batch_remaining` transient → пост-обробка після останнього завдання.
 
 ### 3.5 JSON/id типи даних
@@ -259,6 +286,8 @@ $source = (string) file_get_contents( dirname( __DIR__, 2 ) . '/admin/my-file.ph
 $this->assertStringContainsString( "wp_verify_nonce(...)", $source );
 ```
 
+Admin-post хендлери: після `add_settings_error()` перед `wp_safe_redirect()` потрібен `set_transient( 'settings_errors', get_settings_errors(), 30 )`, інакше повідомлення губляться (admin-post.php — не options.php).
+
 ### 5.4 Що НЕ тестується офлайн (і чому)
 - **AJAX-хендлери** — `wp_send_json` у цій версії WP не перехоплюється через `wp_die_handler`; логіка покрита юніт-тестами класів.
 - **Меню адмінки** — `f2000cs_add_admin_menu()` перевіряє `class_exists('WooCommerce')`, якого немає в офлайн-тестах; структура меню перевіряється через AdminSourceTest.
@@ -353,7 +382,9 @@ npx gulp full             # phpcs → phpunit → +patch → release
 
 - Stock sync лише через `XML_Stock_Updater` (legacy path у `XML_Parser` видалено)
 - Дубль логіки перебудови XML між `XML_Export_Filter` і `XML_Editor` (`copy_element_data`)
-- Free-збірка wp.org ще містить квоти (1 постачальник, 3 ручні запуски/добу) — за правилом 5 wp.org це може стати зауваженням рев'юерів
+- Free-збірка wp.org ще містить квоти (1 постачальник, 3 ручні запуски/добу) — за правилом 5 wp.org це може стати зауваженням рев'юерів (рішення за власником)
+- `Page_Cache` має тестовий шов `class_exists('F2000CS_Test_State')`
+- ROZETKA вимагає ≥3 характеристик на товар; товари лише з 2 атрибутами дають валідний фід, але модерацію можуть не пройти — це питання даних магазину
 - Немає інтеграційних тестів з реальним WP — smoke-скрипт є, але не в CI
 - Редактор вантажить весь XML у пам'ять — для гігантських фідів межа
 

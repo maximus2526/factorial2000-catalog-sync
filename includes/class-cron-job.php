@@ -102,30 +102,30 @@ class Cron_Job {
 			// The scheduled cron does not consume the Free manual-update quota:
 			// the quota gates only the «Запустити оновлення» button in the admin.
 			// The cron frequency itself is already limited by the effective interval.
+			Page_Cache::begin_batch();
 
-			// Clean up transients before starting the update process
-			f2000cs_cleanup_wc_transients();
-
-			foreach ( $xml_urls as $index => $xml_url ) {
-				try {
-					f2000cs_make_stock_updater( $index, $xml_url )->update_products_stock_status();
-				} catch ( Exception $e ) {
-					$msg = sprintf(
-						'Stock update failed for supplier #%d (%s): %s',
-						(int) $index,
-						f2000cs_telegram_feed_label( $xml_url ),
-						$e->getMessage()
-					);
-					if ( function_exists( 'f2000cs_log' ) ) {
-						f2000cs_log( $msg, 'error' );
+			try {
+				foreach ( $xml_urls as $index => $xml_url ) {
+					try {
+						f2000cs_make_stock_updater( $index, $xml_url )->update_products_stock_status();
+					} catch ( Exception $e ) {
+						$msg = sprintf(
+							'Stock update failed for supplier #%d (%s): %s',
+							(int) $index,
+							f2000cs_telegram_feed_label( $xml_url ),
+							$e->getMessage()
+						);
+						if ( function_exists( 'f2000cs_log' ) ) {
+							f2000cs_log( $msg, 'error' );
+						}
+						f2000cs_notify_supplier_failure( (int) $index, (string) $xml_url, $e->getMessage() );
 					}
-					f2000cs_notify_supplier_failure( (int) $index, (string) $xml_url, $e->getMessage() );
 				}
+
+				f2000cs_after_stock_update_complete();
+			} finally {
+				Page_Cache::end_batch();
 			}
-
-			f2000cs_after_stock_update_complete();
-
-			f2000cs_cleanup_wc_transients();
 		} else { // phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedElse -- No XML URLs configured - silent.
 			// No XML URLs configured - silent
 		}

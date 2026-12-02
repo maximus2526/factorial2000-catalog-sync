@@ -276,6 +276,13 @@ class XML_Parser {
 
 		if ( $created > 0 ) {
 			f2000cs_log( sprintf( 'Added %d new variation(s) to product #%d', $created, $parent_id ) );
+
+			// New in-stock children can bring an out-of-stock parent back on sale.
+			if ( class_exists( '\WC_Product_Variable' ) ) {
+				\WC_Product_Variable::sync( $parent_id );
+			}
+
+			Page_Cache::mark_changed( (int) $parent_id );
 		}
 
 		return $created;
@@ -546,6 +553,24 @@ class XML_Parser {
 	 * @throws Exception If the XML file can't be opened.
 	 */
 	public function import_products( int $offset = 0, int $limit = 10 ): array {
+		Page_Cache::begin_batch();
+
+		try {
+			return $this->run_import_products( $offset, $limit );
+		} finally {
+			Page_Cache::end_batch();
+		}
+	}
+
+	/**
+	 * Import one chunk while the cache batch is open.
+	 *
+	 * @param int $offset Number of offers already processed.
+	 * @param int $limit  Number of offers to process in this chunk.
+	 * @return array{processed:int,total:int,finished:bool,imported:int}
+	 * @throws Exception If the XML file can't be opened.
+	 */
+	private function run_import_products( int $offset = 0, int $limit = 10 ): array {
 		$this->ensure_categories_loaded();
 
 		// Check if variable products import is enabled (from transient during import session)
@@ -976,6 +1001,8 @@ class XML_Parser {
 			$this->set_product_category( $post_id, $category );
 		}
 
+		Page_Cache::mark_changed( (int) $post_id );
+
 		return true;
 	}
 
@@ -1091,6 +1118,8 @@ class XML_Parser {
 			wp_delete_post( $parent_id, true );
 			return false;
 		}
+
+		Page_Cache::mark_changed( (int) $parent_id );
 
 		return true;
 	}

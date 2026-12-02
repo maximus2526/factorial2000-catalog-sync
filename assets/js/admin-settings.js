@@ -1,6 +1,6 @@
 /**
  * Admin settings: price adjust controls, extra-supplier repeater,
- * Free/Pro locks, trial countdown (the export menu lock is admin-menu-lock.js).
+ * Free/Pro locks, trial countdown.
  */
 ( function () {
 	'use strict';

@@ -277,8 +277,14 @@ function f2000cs_is_pro() {
 		$is_pro = false;
 	}
 
+	// The free (wp.org) build has no Pro code: a filter must not lift its plan
+	// limits either (wordpress.org forbids unlockable code in the free plugin).
+	if ( ! f2000cs_has_premium_code() ) {
+		return false;
+	}
+
 	/**
-	 * Filter Pro unlock status (trial included).
+	 * Filter Pro unlock status (trial included). Pro build only.
 	 *
 	 * @param bool $is_pro Current Pro status.
 	 */
