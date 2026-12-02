@@ -3,9 +3,9 @@ Contributors: factorial2000
 Donate link: https://send.monobank.ua/jar/8CiFBAfJKK
 Tags: woocommerce, xml import, dropshipping, prom, yml
 Requires at least: 5.8
-Tested up to: 7.0.4
+Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 0.7.10
+Stable tag: 0.7.11
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -217,8 +217,11 @@ This service is provided by Freemius. Terms of Service: https://freemius.com/ter
 
 == Upgrade Notice ==
 
+= 0.7.11 =
+Page cache purge after a sync (LiteSpeed Cache, WP Rocket) and the manual run result shows again. Pro adds the ROZETKA feed and product filter rules for every marketplace feed. Pro users: update the Pro build from your Freemius account.
+
 = 0.7.10 =
-Fixes the scheduled stock sync of 0.7.9: WP-Cron runs stopped with «Call to undefined function wp_tempnam()». Update right away. Pro adds the ROZETKA feed. Pro users: update the Pro build from your Freemius account.
+Fixes the scheduled stock sync of 0.7.9: WP-Cron runs stopped with «Call to undefined function wp_tempnam()». Update right away. Pro users: update the Pro build from your Freemius account.
 
 = 0.7.9 =
 Prom fake discounts now match the percentage you set and start from the current site price; a fixed price subtraction gets an editable «не більше N % ціни» limit; safer stock sync. Pro users: update the Pro build from your Freemius account.
@@ -249,18 +252,29 @@ Pro features moved to a separate Pro build. If you use a Pro license, stock quan
 
 == Changelog ==
 
+= 0.7.11 =
+Free:
+* Page cache: after a sync, LiteSpeed Cache and WP Rocket purge only the pages of products that changed (the whole site when too many changed); the shop and front page cache lifetime is shortened only when yours is longer.
+* Fixed: after «Запустити оновлення» the page showed no result — neither success, nor errors, nor the daily limit message.
+* The «Налаштування вигрузки» menu item opens a page that says what Pro adds, instead of being greyed out.
+* The support widget starts collapsed and no longer covers the «Запуск оновлення» panel.
+* Admin styles: other admin screens load only a small stylesheet instead of the full plugin CSS.
+
+Pro:
+* New: ROZETKA feed on the Marketplaces page — a YML price list by ROZETKA rules: UAH with rate 1 (another currency needs its rate), one offer per product and variation with a unique name (optional «Артикул у назві»), one brand per offer, description cleaned to the tags ROZETKA allows, https pictures in supported formats, EAN, weight and dimensions as parameters.
+* New: «Відбір товарів у вигрузку» on every marketplace tab — rules «Не вивантажувати» / «Вивантажувати лише» by brand, category, SKU, name, attribute, tag, price, stock or ID.
+* New: per-product «Заголовок для Prom» (UA/RU) replaces the product name in the Prom feed.
+* Fixed: the missing-offers import created a second product when one with the same SKU was pending review or scheduled, and it downloaded the feed a second time.
+* Fixed: on the free (wp.org) build the `f2000cs_is_pro` filter could lift Free plan limits.
+
 = 0.7.10 =
 Free:
 * Fixed: in 0.7.9 the scheduled (WP-Cron) stock sync stopped with «Call to undefined function wp_tempnam()», so stock and prices were not updated on schedule. The «Run update» button was not affected.
 * A feed download shorter than its Content-Length (a cut transfer) counts as an unreachable feed — stock is kept and you get an alert — instead of a broken feed that sets every product of the supplier out of stock.
 * The run lock of a feed is owned by the run that took it: of two runs started at the same moment only one goes on, and a run that outlived the 2 h lock no longer removes a newer run's lock.
-* Page cache: after a sync, LiteSpeed Cache and WP Rocket purge only the pages of products that changed (the whole site when too many changed).
-* Fixed: after «Запустити оновлення» the page showed no result — neither success, nor errors, nor the daily limit message.
 
 Pro:
-* New: ROZETKA feed on the Marketplaces page (YML by ROZETKA rules).
 * Fixed: the missing-offers import hit the same «wp_tempnam()» error when run from WP-Cron.
-* Fixed: the missing-offers import created a second product when one with the same SKU was pending review or scheduled, and it downloaded the feed a second time.
 * Prom feed: identical variations are left out also when the parent itself is not published (they still share one group on Prom, which rejects such groups).
 
 = 0.7.9 =
