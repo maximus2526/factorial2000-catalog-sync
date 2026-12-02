@@ -140,6 +140,13 @@ class Rozetka_Feed extends Marketplace_Feed {
 					'EUR'           => __( 'EUR — євро', 'factorial2000-catalog-sync' ),
 				),
 			),
+			'currency_rate'          => array(
+				'group'       => 'basic',
+				'type'        => 'text',
+				'label'       => __( 'Курс до гривні', 'factorial2000-catalog-sync' ),
+				'description' => __( 'Лише якщо ціни не в гривнях: скільки гривень коштує 1 долар чи євро, наприклад «41.5». ROZETKA перераховує ціни за цим курсом. Без курсу товари в іншій валюті не потрапляють у прайс-лист.', 'factorial2000-catalog-sync' ),
+				'default'     => '',
+			),
 			'id_prefix'              => array(
 				'group'       => 'products',
 				'type'        => 'text',
@@ -222,7 +229,16 @@ class Rozetka_Feed extends Marketplace_Feed {
 			$s[ $key ] = Marketplace_Form::resolve( $s[ $key ] );
 		}
 
-		$date = function_exists( 'wp_date' ) ? wp_date( 'Y-m-d H:i' ) : gmdate( 'Y-m-d H:i' );
+		$date     = function_exists( 'wp_date' ) ? wp_date( 'Y-m-d H:i' ) : gmdate( 'Y-m-d H:i' );
+		$currency = strtoupper( (string) $s['currency'] );
+
+		// UAH is always listed with rate 1; another currency only with a real rate.
+		$currencies = '      <currency id="UAH" rate="1"/>' . "\n";
+		$rate       = self::currency_rate( $s );
+
+		if ( 'UAH' !== $currency && null !== $rate ) {
+			$currencies .= '      <currency id="' . Marketplace_Text::xml_attr( $currency ) . '" rate="' . Marketplace_Text::xml_attr( $rate ) . '"/>' . "\n";
+		}
 
 		return '<?xml version="1.0" encoding="UTF-8"?>' . "\n"
 			. '<yml_catalog date="' . Marketplace_Text::xml_attr( (string) $date ) . '">' . "\n"
@@ -231,8 +247,30 @@ class Rozetka_Feed extends Marketplace_Feed {
 			. '    <company>' . Marketplace_Text::xml_text( self::truncate( $s['company_name'], 255 ) ) . "</company>\n"
 			. '    <url>' . Marketplace_Text::xml_text( self::truncate( $s['site_url'], 255 ) ) . "</url>\n"
 			. "    <currencies>\n"
-			. '      <currency id="' . Marketplace_Text::xml_attr( strtoupper( $s['currency'] ) ) . '" rate="1"/>' . "\n"
+			. $currencies
 			. "    </currencies>\n";
+	}
+
+	/**
+	 * Hryvnia rate of a non-UAH price currency, as written to the feed.
+	 *
+	 * @param array<string,mixed> $settings Settings with the currency already resolved.
+	 * @return string|null Null when the currency is UAH or no valid rate is set.
+	 */
+	public static function currency_rate( array $settings ): ?string {
+		$currency = strtoupper( Marketplace_Form::resolve( (string) ( $settings['currency'] ?? 'UAH' ) ) );
+
+		if ( 'UAH' === $currency ) {
+			return null;
+		}
+
+		$rate = Marketplace_Text::parse_float( str_replace( ',', '.', trim( (string) ( $settings['currency_rate'] ?? '' ) ) ) );
+
+		if ( null === $rate || $rate <= 0 ) {
+			return null;
+		}
+
+		return rtrim( rtrim( number_format( $rate, 4, '.', '' ), '0' ), '.' );
 	}
 
 	/**
@@ -292,7 +330,8 @@ class Rozetka_Feed extends Marketplace_Feed {
 	 */
 	public function skip_reason_labels(): array {
 		return parent::skip_reason_labels() + array(
-			'no_vendor' => __( 'немає бренду (vendor обов’язковий у ROZETKA)', 'factorial2000-catalog-sync' ),
+			'no_vendor'        => __( 'немає бренду (vendor обов’язковий у ROZETKA)', 'factorial2000-catalog-sync' ),
+			'no_currency_rate' => __( 'ціни не в гривнях, а курс до гривні не вказано', 'factorial2000-catalog-sync' ),
 		);
 	}
 
@@ -516,6 +555,12 @@ class Rozetka_Feed extends Marketplace_Feed {
 			return array( null, 'no_price' );
 		}
 
+		$currency = strtoupper( Marketplace_Form::resolve( (string) $settings['currency'] ) );
+
+		if ( 'UAH' !== $currency && null === self::currency_rate( $settings ) ) {
+			return array( null, 'no_currency_rate' );
+		}
+
 		// Category.
 		$category_paths = Marketplace_Text::parse_category_paths( $row['Categories'] ?? '' );
 
@@ -563,6 +608,11 @@ class Rozetka_Feed extends Marketplace_Feed {
 			}
 		}
 
+		// Barcode and package data: ROZETKA has no own tags for them, they go as characteristics.
+		foreach ( self::extra_params( $row, $parent_row ) as $pair ) {
+			$pairs[] = $pair;
+		}
+
 		$pairs = self::unique_params( $pairs );
 
 		$sku = Marketplace_Text::clean( $row['SKU'] ?? '' );
@@ -573,26 +623,29 @@ class Rozetka_Feed extends Marketplace_Feed {
 
 		// ROZETKA wants unique names: a variation's name carries its own values (size,
 		// colour…), and if two variations still look the same, the offer id tells them apart.
+		$duplicate = false;
+
 		if ( $parent_row ) {
 			list( $name, $name_ua ) = self::names_with_variant( $name, $name_ua, array_merge( $params, Prom_Variations::collect_params( $row, false ) ) );
 
-			if ( isset( $this->group_names[ Marketplace_Text::lower( '' !== $name ? $name : $name_ua ) ] ) ) {
-				$name    = '' !== $name ? $name . ' (' . $offer_id . ')' : '';
-				$name_ua = '' !== $name_ua ? $name_ua . ' (' . $offer_id . ')' : '';
-			}
+			$base_key  = Marketplace_Text::lower( '' !== $name ? $name : $name_ua );
+			$duplicate = isset( $this->group_names[ $base_key ] );
+
+			$this->group_names[ $base_key ] = true;
 		}
 
 		$name    = '' !== $name ? $name : $name_ua;
 		$name_ua = '' !== $name_ua ? $name_ua : $name;
 
+		// Suffixes that keep names unique are never cut off by the length limit.
+		$suffix = $duplicate ? ' (' . $offer_id . ')' : '';
+
 		if ( '1' === (string) $settings['article_in_name'] && '' !== $sku ) {
-			$suffix  = ' (' . $sku . ')';
-			$name    = self::truncate( $name, self::MAX_NAME - mb_strlen( $suffix ) ) . $suffix;
-			$name_ua = self::truncate( $name_ua, self::MAX_NAME - mb_strlen( $suffix ) ) . $suffix;
+			$suffix .= ' (' . $sku . ')';
 		}
 
-		$name    = self::truncate( $name, self::MAX_NAME );
-		$name_ua = self::truncate( $name_ua, self::MAX_NAME );
+		$name    = self::truncate( $name, self::MAX_NAME - mb_strlen( $suffix ) ) . $suffix;
+		$name_ua = self::truncate( $name_ua, self::MAX_NAME - mb_strlen( $suffix ) ) . $suffix;
 
 		// Description (required): HTML in CDATA, the name when the product has none.
 		$raw_description = Prom_Feed::pick_raw_description( $row, $parent_row );
@@ -600,15 +653,15 @@ class Rozetka_Feed extends Marketplace_Feed {
 		if ( '' !== $raw_description ) {
 			list( $description, $description_ua ) = Prom_Feed::split_languages( $raw_description );
 
-			$description    = Prom_Feed::normalize_description_html( $description );
-			$description_ua = Prom_Feed::normalize_description_html( $description_ua );
+			$description    = self::allowed_html( Prom_Feed::normalize_description_html( $description ) );
+			$description_ua = self::allowed_html( Prom_Feed::normalize_description_html( $description_ua ) );
 		} else {
 			$description    = '';
 			$description_ua = '';
 		}
 
-		$description    = '' !== trim( $description ) ? $description : '<p>' . Marketplace_Text::html_escape( $name ) . '</p>';
-		$description_ua = '' !== trim( $description_ua ) ? $description_ua : '<p>' . Marketplace_Text::html_escape( $name_ua ) . '</p>';
+		$description    = Prom_Feed::html_text_meaningful( $description ) ? $description : '<p>' . Marketplace_Text::html_escape( $name ) . '</p>';
+		$description_ua = Prom_Feed::html_text_meaningful( $description_ua ) ? $description_ua : '<p>' . Marketplace_Text::html_escape( $name_ua ) . '</p>';
 
 		// The category is registered only for an offer that is written, so the list
 		// carries no categories of skipped products.
@@ -623,14 +676,9 @@ class Rozetka_Feed extends Marketplace_Feed {
 		$quantity  = $available ? self::stock_quantity( $row, $settings ) : 0;
 		$available = $quantity > 0;
 
-		if ( $parent_row ) {
-			$this->group_names[ Marketplace_Text::lower( $name ) ] = true;
-		}
-
-		$url      = Prom_Feed::pick_url( $row, $parent_row );
-		$currency = strtoupper( Marketplace_Form::resolve( (string) $settings['currency'] ) );
-		$ind      = '      ';
-		$ind2     = '        ';
+		$url  = Prom_Feed::pick_url( $row, $parent_row );
+		$ind  = '      ';
+		$ind2 = '        ';
 
 		$xml  = $ind . '<offer id="' . Marketplace_Text::xml_attr( $offer_id ) . '" available="' . ( $available ? 'true' : 'false' ) . "\">\n";
 		$xml .= self::tag( $ind2, 'price', Marketplace_Text::money( (float) $price ) );
@@ -661,8 +709,8 @@ class Rozetka_Feed extends Marketplace_Feed {
 
 		$xml .= self::tag( $ind2, 'name', $name );
 		$xml .= self::tag( $ind2, 'name_ua', $name_ua );
-		$xml .= $ind2 . '<description>' . self::cdata( self::truncate( $description, self::MAX_DESCRIPTION ) ) . "</description>\n";
-		$xml .= $ind2 . '<description_ua>' . self::cdata( self::truncate( $description_ua, self::MAX_DESCRIPTION ) ) . "</description_ua>\n";
+		$xml .= $ind2 . '<description>' . self::cdata( self::truncate_html( $description, self::MAX_DESCRIPTION ) ) . "</description>\n";
+		$xml .= $ind2 . '<description_ua>' . self::cdata( self::truncate_html( $description_ua, self::MAX_DESCRIPTION ) ) . "</description_ua>\n";
 
 		foreach ( $pairs as $pair ) {
 			$xml .= $ind2 . '<param name="' . Marketplace_Text::xml_attr( $pair[0] ) . '">' . Marketplace_Text::xml_text( self::truncate( $pair[1], self::MAX_PARAM ) ) . "</param>\n";
@@ -712,6 +760,13 @@ class Rozetka_Feed extends Marketplace_Feed {
 				continue;
 			}
 
+			// ROZETKA loads JPEG, GIF, PNG and WebP only (not AVIF, SVG, BMP, TIFF, HEIC).
+			$extension = strtolower( (string) pathinfo( (string) wp_parse_url( $url, PHP_URL_PATH ), PATHINFO_EXTENSION ) );
+
+			if ( in_array( $extension, array( 'avif', 'svg', 'bmp', 'tif', 'tiff', 'heic', 'heif' ), true ) ) {
+				continue;
+			}
+
 			$out[] = $url;
 
 			if ( count( $out ) >= self::MAX_PICTURES ) {
@@ -720,6 +775,102 @@ class Rozetka_Feed extends Marketplace_Feed {
 		}
 
 		return $out;
+	}
+
+	/**
+	 * EAN, weight and package dimensions as ROZETKA characteristics.
+	 *
+	 * ROZETKA has no <barcode>: the barcode goes as <param name="EAN"> (8–14 Latin
+	 * letters or digits). Weight (kg) and package size (cm) are recommended params.
+	 *
+	 * @param array<string,string>      $row        Row.
+	 * @param array<string,string>|null $parent_row Parent row.
+	 * @return array<int, array{0:string,1:string}>
+	 */
+	public static function extra_params( array $row, $parent_row ): array {
+		$pick = static function ( string $key ) use ( $row, $parent_row ): string {
+			$value = Marketplace_Text::clean( $row[ $key ] ?? '' );
+
+			if ( '' === $value && is_array( $parent_row ) ) {
+				$value = Marketplace_Text::clean( $parent_row[ $key ] ?? '' );
+			}
+
+			return $value;
+		};
+
+		$out = array();
+		$ean = (string) preg_replace( '/\s+/', '', $pick( 'GTIN, UPC, EAN, or ISBN' ) );
+
+		if ( preg_match( '/^[A-Za-z0-9]{8,14}$/', $ean ) ) {
+			$out[] = array( 'EAN', $ean );
+		}
+
+		$weight = Marketplace_Text::parse_float( $pick( 'Weight (kg)' ) );
+
+		if ( null !== $weight && $weight > 0 ) {
+			$out[] = array( 'Вага', self::number( $weight ) . ' кг' );
+		}
+
+		$sizes = array(
+			'Length (cm)' => 'Довжина',
+			'Width (cm)'  => 'Ширина',
+			'Height (cm)' => 'Висота',
+		);
+
+		foreach ( $sizes as $key => $label ) {
+			$size = Marketplace_Text::parse_float( $pick( $key ) );
+
+			if ( null !== $size && $size > 0 ) {
+				$out[] = array( $label, self::number( $size ) . ' см' );
+			}
+		}
+
+		return $out;
+	}
+
+	/**
+	 * Description HTML reduced to the tags ROZETKA shows, without attributes.
+	 *
+	 * ROZETKA forbids links, images, video and coloured text in descriptions; other
+	 * tags are not shown. Their text stays, only the markup is dropped.
+	 *
+	 * @param string $html Description HTML.
+	 * @return string
+	 */
+	public static function allowed_html( string $html ): string {
+		// Content of these elements is not description text.
+		$html = (string) preg_replace( '#<(script|style|iframe|video|audio|object|embed|svg|noscript|form|template)\b[^>]*>.*?</\1\s*>#isu', '', $html );
+		$html = strip_tags( $html, '<strong><b><p><br><h1><h2><h3><h4><h5><h6><ul><ol><li><table><tbody><tr><td><th><div><span>' );
+
+		// No attributes: no colours (style), no classes, no event handlers.
+		$html = (string) preg_replace( '#<(/?)([a-z][a-z0-9]*)\b[^>]*?(/?)>#iu', '<$1$2$3>', $html );
+
+		return trim( (string) preg_replace( '/\s+/u', ' ', $html ) );
+	}
+
+	/**
+	 * Cut description HTML to a length without leaving half a tag at the end.
+	 *
+	 * @param string $html HTML.
+	 * @param int    $max  Characters.
+	 * @return string
+	 */
+	private static function truncate_html( string $html, int $max ): string {
+		if ( mb_strlen( $html ) <= $max ) {
+			return $html;
+		}
+
+		return rtrim( (string) preg_replace( '/<[^>]*$/u', '', mb_substr( $html, 0, $max ) ) );
+	}
+
+	/**
+	 * Number without trailing zeros: 1.50 → «1.5», 2.00 → «2».
+	 *
+	 * @param float $value Value.
+	 * @return string
+	 */
+	private static function number( float $value ): string {
+		return rtrim( rtrim( number_format( $value, 3, '.', '' ), '0' ), '.' );
 	}
 
 	/**

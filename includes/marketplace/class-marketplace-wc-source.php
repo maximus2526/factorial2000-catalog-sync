@@ -241,6 +241,11 @@ class Marketplace_WC_Source implements Marketplace_Unit_Source {
 			'Parent'                  => $is_variation ? $this->parent_ref( $parent_product ) : '',
 			'Brands'                  => $is_variation ? '' : $this->brands( $product ),
 			'Meta: mpn'               => $this->mpn( $product, $is_variation ? $parent_product : null ),
+			// Package data in kg / cm whatever the store units are (a variation inherits its parent's).
+			'Weight (kg)'             => $this->measure( $product, 'weight' ),
+			'Length (cm)'             => $this->measure( $product, 'length' ),
+			'Width (cm)'              => $this->measure( $product, 'width' ),
+			'Height (cm)'             => $this->measure( $product, 'height' ),
 			'Permalink'               => (string) $product->get_permalink(),
 			'Tags'                    => $is_variation ? '' : $this->tags( $product ),
 			// Translator's per-language Prom keywords, still language-tagged; kept on the product only.
@@ -373,6 +378,36 @@ class Marketplace_WC_Source implements Marketplace_Unit_Source {
 		}
 
 		return array() === $kept ? $parent_name : $prefix . implode( ', ', $kept );
+	}
+
+	/**
+	 * Weight in kg or a dimension in cm, converted from the store units.
+	 *
+	 * @param \WC_Product $product Product.
+	 * @param string      $field   weight, length, width or height.
+	 * @return string Empty when not set.
+	 */
+	private function measure( $product, string $field ): string {
+		$getter = 'get_' . $field;
+
+		if ( ! method_exists( $product, $getter ) ) {
+			return '';
+		}
+
+		// «view» context: a variation without its own value takes the parent's.
+		$value = Marketplace_Text::parse_float( (string) $product->$getter( 'view' ) );
+
+		if ( null === $value || $value <= 0 ) {
+			return '';
+		}
+
+		if ( 'weight' === $field && function_exists( 'wc_get_weight' ) ) {
+			$value = (float) wc_get_weight( $value, 'kg' );
+		} elseif ( 'weight' !== $field && function_exists( 'wc_get_dimension' ) ) {
+			$value = (float) wc_get_dimension( $value, 'cm' );
+		}
+
+		return rtrim( rtrim( number_format( $value, 3, '.', '' ), '0' ), '.' );
 	}
 
 	/**

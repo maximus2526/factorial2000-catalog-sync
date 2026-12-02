@@ -114,8 +114,9 @@ function f2000cs_enqueue_admin_assets( $_hook_suffix ) {
 	$is_pro           = function_exists( 'f2000cs_is_pro' ) ? f2000cs_is_pro() : true;
 	$page             = f2000cs_get_admin_page_slug();
 
-	// Free plan: the Pro-only «Export» menu item is soft-locked on every admin screen.
-	// Only this small file loads outside the plugin's own pages.
+	// Free plan: styles of the «install the Pro build» notice, which shows on the
+	// Dashboard and Plugins screens too. The «Export» menu item stays a normal link
+	// with a Pro badge: it opens a page that says what Pro adds.
 	if ( ! $is_pro && current_user_can( 'manage_options' ) ) {
 		wp_enqueue_style(
 			'f2000cs-admin-global',
@@ -123,16 +124,6 @@ function f2000cs_enqueue_admin_assets( $_hook_suffix ) {
 			array(),
 			f2000cs_asset_version( 'assets/css/admin-global.css' )
 		);
-
-		wp_enqueue_script(
-			'f2000cs-admin-menu-lock',
-			F2000CS_URL . 'assets/js/admin-menu-lock.js',
-			array(),
-			f2000cs_asset_version( 'assets/js/admin-menu-lock.js' ),
-			true
-		);
-
-		wp_localize_script( 'f2000cs-admin-menu-lock', 'f2000csMenuLock', array( 'tip' => __( 'В Pro', 'factorial2000-catalog-sync' ) ) );
 	}
 
 	if ( ! $is_plugin_screen ) {
@@ -160,11 +151,14 @@ function f2000cs_enqueue_admin_assets( $_hook_suffix ) {
 		f2000cs_get_admin_script_config( $is_pro )
 	);
 
-	// Page-only styles.
+	// Page-only styles. The Free build has only a placeholder on the Export page
+	// and no admin-export.css (it is in @fs_premium_only).
 	$page_styles = array(
-		'f2000cs-export' => 'assets/css/admin-export.css',
-		'f2000cs-docs'   => 'assets/css/admin-docs.css',
+		'f2000cs-docs' => 'assets/css/admin-docs.css',
 	);
+	if ( f2000cs_has_premium_code() ) {
+		$page_styles['f2000cs-export'] = 'assets/css/admin-export.css';
+	}
 
 	if ( isset( $page_styles[ $page ] ) ) {
 		wp_enqueue_style(

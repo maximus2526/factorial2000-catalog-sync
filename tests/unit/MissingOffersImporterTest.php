@@ -67,7 +67,7 @@ class F2000CS_MissingOffersImporterSpy extends Missing_Offers_Importer {
 		return $this->get_product_ids_by_skus( $skus );
 	}
 
-	protected function trashed_skus( array $skus ): array {
+	protected function hidden_skus( array $skus ): array {
 		return array_values( array_intersect( $skus, $this->trash ) );
 	}
 
@@ -319,5 +319,37 @@ final class F2000CS_Unit_MissingOffersImporterTest extends F2000CS_Unit_TestCase
 			'body'     => '',
 		);
 		$this->assertNull( f2000cs_pro_import_missing_offers( null, $args ), 'Pro, option on, but the stream download left an empty file: skipped safely' );
+	}
+	public function test_pro_handler_imports_from_the_copy_the_sync_parsed(): void {
+		$this->enable_pro();
+		update_option( 'f2000cs_import_missing_3', '1' );
+
+		// No HTTP stub: a second download would fail and return null.
+		$result = f2000cs_pro_import_missing_offers(
+			null,
+			array(
+				'slot'       => 3,
+				'xml_url'    => 'http://example.com/not-downloaded-again.xml',
+				'xml_file'   => $this->path,
+				'sku_prefix' => 'VT_',
+				'skus'       => array( 'S1' ),
+				'deadline'   => 0,
+			)
+		);
+
+		$this->assertIsArray( $result, 'The local copy is used without downloading the feed again' );
+		$this->assertFileExists( $this->path, 'The sync owns its copy: the importer does not delete it' );
+	}
+
+	public function test_skus_of_pending_or_scheduled_products_are_not_created_again(): void {
+		global $wpdb;
+
+		$importer = new Missing_Offers_Importer( $this->path, 'VT_', 3 );
+		$method   = new ReflectionMethod( $importer, 'hidden_skus' );
+
+		$wpdb->col_queue = array( array( 'VT_S1' ) );
+
+		$this->assertSame( array( 'S1' ), $method->invoke( $importer, array( 'S1', 'O1' ) ) );
+		$this->assertStringContainsString( "post_status IN ('trash', 'pending', 'future')", (string) end( $wpdb->read_queries ) );
 	}
 }

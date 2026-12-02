@@ -67,25 +67,32 @@ function f2000cs_pro_import_missing_offers( $result, $args ) {
 		return $result;
 	}
 
-	$file = f2000cs_tempnam( 'f2000cs_missing_' );
+	// The stock sync hands over the copy it has just parsed: the same offers, no
+	// second download. Only without it is the feed downloaded here.
+	$local    = (string) ( $args['xml_file'] ?? '' );
+	$own_copy = '' === $local || ! is_readable( $local );
+	$file     = $own_copy ? f2000cs_tempnam( 'f2000cs_missing_' ) : $local;
+
 	if ( ! $file ) {
 		return $result;
 	}
 
 	try {
-		$response = wp_remote_get(
-			(string) $args['xml_url'],
-			array(
-				'timeout'   => 300,
-				'stream'    => true,
-				'filename'  => $file,
-				'sslverify' => f2000cs_ssl_verify_enabled(),
-			)
-		);
+		if ( $own_copy ) {
+			$response = wp_remote_get(
+				(string) $args['xml_url'],
+				array(
+					'timeout'   => 300,
+					'stream'    => true,
+					'filename'  => $file,
+					'sslverify' => f2000cs_ssl_verify_enabled(),
+				)
+			);
 
-		if ( is_wp_error( $response ) || 200 !== (int) wp_remote_retrieve_response_code( $response ) || ! filesize( $file ) ) {
-			f2000cs_log( 'Import of missing offers skipped: the feed could not be downloaded again', 'warning' );
-			return $result;
+			if ( is_wp_error( $response ) || 200 !== (int) wp_remote_retrieve_response_code( $response ) || ! filesize( $file ) ) {
+				f2000cs_log( 'Import of missing offers skipped: the feed could not be downloaded again', 'warning' );
+				return $result;
+			}
 		}
 
 		$importer = new \F2000CS\Missing_Offers_Importer(
@@ -103,7 +110,8 @@ function f2000cs_pro_import_missing_offers( $result, $args ) {
 		f2000cs_log( 'Import of missing offers failed: ' . $e->getMessage(), 'error' );
 		return $result;
 	} finally {
-		if ( file_exists( $file ) ) {
+		// The sync's own copy is deleted by the sync; only a download made here is removed.
+		if ( $own_copy && file_exists( $file ) ) {
 			wp_delete_file( $file );
 		}
 	}
@@ -286,20 +294,23 @@ function f2000cs_apply_variable_low_instock_rule() {
 		);
 	}
 
-	$prefix_sql  = implode( ' OR ', array_fill( 0, count( $prefixes ), 'sku.meta_value LIKE %s' ) );
-	$prefix_args = array_map(
-		static function ( $prefix ) use ( $wpdb ) {
-			return $wpdb->esc_like( $prefix ) . '%';
-		},
-		$prefixes
-	);
+	\F2000CS\Page_Cache::begin_batch();
 
-	// A product with no more variations than the threshold (e.g. one size) is not "low".
+	try {
+		$prefix_sql  = implode( ' OR ', array_fill( 0, count( $prefixes ), 'sku.meta_value LIKE %s' ) );
+		$prefix_args = array_map(
+			static function ( $prefix ) use ( $wpdb ) {
+				return $wpdb->esc_like( $prefix ) . '%';
+			},
+			$prefixes
+		);
+
+		// A product with no more variations than the threshold (e.g. one size) is not "low".
 	// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- $prefix_sql is a generated list of %s placeholders.
 	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Live aggregate over variations; cache would be stale.
-	$parent_ids = $wpdb->get_col(
-		$wpdb->prepare(
-			"SELECT v.post_parent
+		$parent_ids = $wpdb->get_col(
+			$wpdb->prepare(
+				"SELECT v.post_parent
 			FROM {$wpdb->posts} v
 			INNER JOIN {$wpdb->postmeta} pm ON v.ID = pm.post_id AND pm.meta_key = '_stock_status'
 			INNER JOIN {$wpdb->postmeta} sku ON v.ID = sku.post_id AND sku.meta_key = '_sku'
@@ -308,94 +319,98 @@ function f2000cs_apply_variable_low_instock_rule() {
 			  AND ( {$prefix_sql} )
 			GROUP BY v.post_parent
 			HAVING SUM(pm.meta_value = 'instock') <= %d AND COUNT(*) > %d",
-			array_merge( $prefix_args, array( $max_instock, $max_instock ) )
-		)
-	);
+				array_merge( $prefix_args, array( $max_instock, $max_instock ) )
+			)
+		);
 	// phpcs:enable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber
 
-	if ( empty( $parent_ids ) ) {
-		return array(
-			'updated'  => 0,
-			'examples' => array(),
-		);
-	}
-
-	$updated         = 0;
-	$lookup_sync_ids = array();
-	$transient_ids   = array();
-	$examples        = array();
-
-	foreach ( $parent_ids as $parent_id ) {
-		$parent_id = (int) $parent_id;
-
-		if ( $parent_id <= 0 ) {
-			continue;
+		if ( empty( $parent_ids ) ) {
+			return array(
+				'updated'  => 0,
+				'examples' => array(),
+			);
 		}
 
-		$changed       = false;
-		$instock_count = 0;
+		$updated         = 0;
+		$lookup_sync_ids = array();
+		$transient_ids   = array();
+		$examples        = array();
 
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Live variation lookup; cache would be stale.
-		$variation_ids = $wpdb->get_col(
-			$wpdb->prepare(
-				"SELECT ID
+		foreach ( $parent_ids as $parent_id ) {
+			$parent_id = (int) $parent_id;
+
+			if ( $parent_id <= 0 ) {
+				continue;
+			}
+
+			$changed       = false;
+			$instock_count = 0;
+
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Live variation lookup; cache would be stale.
+			$variation_ids = $wpdb->get_col(
+				$wpdb->prepare(
+					"SELECT ID
 				FROM {$wpdb->posts}
 				WHERE post_parent = %d
 				  AND post_type = 'product_variation'
 				  AND post_status IN ('publish', 'private')",
-				$parent_id
-			)
-		);
-
-		foreach ( $variation_ids as $variation_id ) {
-			$variation_id = (int) $variation_id;
-
-			if ( get_post_meta( $variation_id, '_stock_status', true ) === 'instock' ) {
-				++$instock_count;
-			}
-		}
-
-		foreach ( $variation_ids as $variation_id ) {
-			$variation_id = (int) $variation_id;
-
-			// Only in-stock variations are hidden; backorder ones stay orderable.
-			if ( get_post_meta( $variation_id, '_stock_status', true ) !== 'instock' ) {
-				continue;
-			}
-
-			update_post_meta( $variation_id, '_stock_status', 'outofstock' );
-			$lookup_sync_ids[] = $variation_id;
-			$changed           = true;
-		}
-
-		if ( get_post_meta( $parent_id, '_stock_status', true ) !== 'outofstock' ) {
-			update_post_meta( $parent_id, '_stock_status', 'outofstock' );
-			$lookup_sync_ids[] = $parent_id;
-			$changed           = true;
-		}
-
-		if ( $changed ) {
-			$transient_ids[] = $parent_id;
-			++$updated;
-			$examples[] = array(
-				'id'            => $parent_id,
-				'title'         => get_the_title( $parent_id ),
-				'sku'           => (string) get_post_meta( $parent_id, '_sku', true ),
-				'instock_count' => $instock_count,
+					$parent_id
+				)
 			);
+
+			foreach ( $variation_ids as $variation_id ) {
+				$variation_id = (int) $variation_id;
+
+				if ( get_post_meta( $variation_id, '_stock_status', true ) === 'instock' ) {
+					++$instock_count;
+				}
+			}
+
+			foreach ( $variation_ids as $variation_id ) {
+				$variation_id = (int) $variation_id;
+
+				// Only in-stock variations are hidden; backorder ones stay orderable.
+				if ( get_post_meta( $variation_id, '_stock_status', true ) !== 'instock' ) {
+					continue;
+				}
+
+				update_post_meta( $variation_id, '_stock_status', 'outofstock' );
+				$lookup_sync_ids[] = $variation_id;
+				$changed           = true;
+			}
+
+			if ( get_post_meta( $parent_id, '_stock_status', true ) !== 'outofstock' ) {
+				update_post_meta( $parent_id, '_stock_status', 'outofstock' );
+				$lookup_sync_ids[] = $parent_id;
+				$changed           = true;
+			}
+
+			if ( $changed ) {
+				$transient_ids[] = $parent_id;
+				++$updated;
+				$examples[] = array(
+					'id'            => $parent_id,
+					'title'         => get_the_title( $parent_id ),
+					'sku'           => (string) get_post_meta( $parent_id, '_sku', true ),
+					'instock_count' => $instock_count,
+				);
+			}
 		}
+
+		f2000cs_bulk_sync_lookup_stock_status( $lookup_sync_ids, 'outofstock' );
+
+		foreach ( array_unique( $transient_ids ) as $product_id ) {
+			wc_delete_product_transients( $product_id );
+			\F2000CS\Page_Cache::mark_changed( (int) $product_id );
+		}
+
+		return array(
+			'updated'  => $updated,
+			'examples' => $examples,
+		);
+	} finally {
+		\F2000CS\Page_Cache::end_batch();
 	}
-
-	f2000cs_bulk_sync_lookup_stock_status( $lookup_sync_ids, 'outofstock' );
-
-	foreach ( array_unique( $transient_ids ) as $product_id ) {
-		wc_delete_product_transients( $product_id );
-	}
-
-	return array(
-		'updated'  => $updated,
-		'examples' => $examples,
-	);
 }
 
 /**

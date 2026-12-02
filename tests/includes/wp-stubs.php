@@ -189,6 +189,26 @@ final class F2000CS_Test_State {
 	public static $is_product = false;
 
 	/**
+	 * @var bool
+	 */
+	public static $is_shop = false;
+
+	/**
+	 * @var bool
+	 */
+	public static $is_product_taxonomy = false;
+
+	/**
+	 * @var bool
+	 */
+	public static $is_front_page = false;
+
+	/**
+	 * @var bool
+	 */
+	public static $is_home = false;
+
+	/**
 	 * Queried object ID returned by get_queried_object_id().
 	 *
 	 * @var int
@@ -208,6 +228,13 @@ final class F2000CS_Test_State {
 	 * @var array<int, string>
 	 */
 	public static $post_types = array();
+
+	/**
+	 * Post statuses by post ID for get_post_status() (default 'publish').
+	 *
+	 * @var array<int, string>
+	 */
+	public static $post_statuses = array();
 
 	/**
 	 * Post meta store keyed as "{post_id}:{meta_key}".
@@ -298,9 +325,14 @@ final class F2000CS_Test_State {
 		self::$can_manage_options  = true;
 		self::$is_user_logged_in   = false;
 		self::$is_product          = false;
+		self::$is_shop             = false;
+		self::$is_product_taxonomy = false;
+		self::$is_front_page       = false;
+		self::$is_home             = false;
 		self::$queried_object_id   = 0;
 		self::$products            = array();
 		self::$post_types          = array();
+		self::$post_statuses       = array();
 		self::$post_meta           = array();
 		self::$updated_posts       = array();
 		self::$terms               = array();
@@ -328,6 +360,10 @@ final class F2000CS_Test_State {
 			if ( property_exists( $GLOBALS['wpdb'], 'update_return' ) ) {
 				$GLOBALS['wpdb']->update_return = 0;
 			}
+		}
+
+		if ( class_exists( 'F2000CS\Page_Cache' ) ) {
+			\F2000CS\Page_Cache::reset();
 		}
 	}
 }
@@ -1428,6 +1464,18 @@ if ( ! function_exists( 'get_post_type' ) ) {
 	}
 }
 
+if ( ! function_exists( 'get_post_status' ) ) {
+	/**
+	 * @param int|object $post Post ID or object.
+	 * @return string
+	 */
+	function get_post_status( $post = null ) {
+		$id = is_object( $post ) ? (int) ( $post->ID ?? 0 ) : (int) $post;
+
+		return F2000CS_Test_State::$post_statuses[ $id ] ?? 'publish';
+	}
+}
+
 if ( ! function_exists( 'get_the_title' ) ) {
 	/**
 	 * @param int $post_id Post ID.
@@ -2280,6 +2328,42 @@ if ( ! function_exists( 'is_product' ) ) {
 	 */
 	function is_product() {
 		return (bool) F2000CS_Test_State::$is_product;
+	}
+}
+
+if ( ! function_exists( 'is_shop' ) ) {
+	/**
+	 * @return bool
+	 */
+	function is_shop() {
+		return (bool) F2000CS_Test_State::$is_shop;
+	}
+}
+
+if ( ! function_exists( 'is_product_taxonomy' ) ) {
+	/**
+	 * @return bool
+	 */
+	function is_product_taxonomy() {
+		return (bool) F2000CS_Test_State::$is_product_taxonomy;
+	}
+}
+
+if ( ! function_exists( 'is_front_page' ) ) {
+	/**
+	 * @return bool
+	 */
+	function is_front_page() {
+		return (bool) F2000CS_Test_State::$is_front_page;
+	}
+}
+
+if ( ! function_exists( 'is_home' ) ) {
+	/**
+	 * @return bool
+	 */
+	function is_home() {
+		return (bool) F2000CS_Test_State::$is_home;
 	}
 }
 

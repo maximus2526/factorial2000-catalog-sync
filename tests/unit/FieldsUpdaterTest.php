@@ -259,6 +259,72 @@ final class F2000CS_Unit_FieldsUpdaterTest extends F2000CS_Unit_TestCase {
 	}
 
 	/**
+	 * Quantity is written straight to stock meta without WC_Product::save().
+	 *
+	 * @return void
+	 */
+	public function test_stock_quantity_is_written_without_saving_the_product() {
+		$product = new class() {
+			/**
+			 * Whether save() was called.
+			 *
+			 * @var bool
+			 */
+			public $saved = false;
+
+			/**
+			 * @return bool
+			 */
+			public function get_manage_stock() {
+				return true;
+			}
+
+			/**
+			 * @return int
+			 */
+			public function get_stock_quantity() {
+				return 3;
+			}
+
+			/**
+			 * @param bool $manage Manage stock.
+			 * @return void
+			 */
+			public function set_manage_stock( $manage ) {
+				unset( $manage );
+			}
+
+			/**
+			 * @param int $quantity Quantity.
+			 * @return void
+			 */
+			public function set_stock_quantity( $quantity ) {
+				unset( $quantity );
+			}
+
+			/**
+			 * @return void
+			 */
+			public function save() {
+				$this->saved = true;
+			}
+		};
+
+		F2000CS_Test_State::$products[42] = $product;
+		update_post_meta( 42, '_manage_stock', 'yes' );
+		update_post_meta( 42, '_stock', '3' );
+
+		$updater = new Fields_Updater( 'x.xml', 'P_', array( 'stock_quantity' ) );
+		$offer   = simplexml_load_string( '<offer id="1" available="true"><quantity_in_stock>7</quantity_in_stock></offer>' );
+
+		$changed = F2000CS_Test_Reflection::invoke( $updater, 'update_stock_quantity', array( 42, $offer ) );
+
+		$this->assertTrue( $changed );
+		$this->assertFalse( $product->saved, 'No product save: it fires every product hook' );
+		$this->assertSame( '7', get_post_meta( 42, '_stock', true ) );
+	}
+
+	/**
 	 * An offer with &nbsp; in a shops.dtd feed is processed instead of crashing the batch.
 	 *
 	 * @return void

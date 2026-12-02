@@ -466,4 +466,135 @@ final class F2000CS_Unit_MarketplaceRozetkaFeedTest extends F2000CS_Unit_TestCas
 		$this->assertNotSame( '', (string) $offer->name );
 		$this->assertNotSame( '', (string) $offer->name_ua );
 	}
+	/**
+	 * A non-UAH currency needs a rate: listed next to UAH, offers skipped without it.
+	 *
+	 * @return void
+	 */
+	public function test_foreign_currency_needs_a_rate() {
+		$this->settings['currency'] = 'USD';
+
+		$res = $this->process( array( 'kind' => 'simple', 'row' => $this->simple_row() ) );
+		$this->assertSame( 0, $res['exported'] );
+		$this->assertArrayHasKey( 'no_currency_rate', $res['reasons'] );
+
+		$this->settings['currency_rate'] = '41,50';
+		$feed                            = new Rozetka_Feed();
+		$tree                            = new Marketplace_Category_Tree();
+		$res                             = $feed->process_unit( array( 'kind' => 'simple', 'row' => $this->simple_row() ), $tree, $this->settings );
+		$head                            = $feed->document_head( $this->settings, $tree );
+
+		$this->assertSame( 1, $res['exported'] );
+		$this->assertStringContainsString( '<currency id="UAH" rate="1"/>', $head );
+		$this->assertStringContainsString( '<currency id="USD" rate="41.5"/>', $head );
+		$this->assertSame( 'USD', (string) $this->offers( $res )->offer[0]->currencyId );
+	}
+
+	/**
+	 * Descriptions keep only the tags ROZETKA shows, with no links, images or colours.
+	 *
+	 * @return void
+	 */
+	public function test_description_drops_forbidden_markup() {
+		$html  = '<p style="color:red" class="x">Тепла <a href="https://other.shop">куртка</a></p><img src="https://shop.test/a.jpg"><iframe src="https://youtube.com/x"></iframe><script>alert(1)</script><ul><li>Тканина</li></ul>';
+		$offer = $this->offers( $this->process( array( 'kind' => 'simple', 'row' => $this->simple_row( array( 'Description' => $html ) ) ) ) )->offer[0];
+
+		$this->assertSame( '<p>Тепла куртка</p><ul><li>Тканина</li></ul>', (string) $offer->description );
+	}
+
+	/**
+	 * A description with no text left falls back to the name.
+	 *
+	 * @return void
+	 */
+	public function test_description_with_only_media_falls_back_to_the_name() {
+		$offer = $this->offers( $this->process( array( 'kind' => 'simple', 'row' => $this->simple_row( array( 'Description' => '<p><img src="https://shop.test/a.jpg"></p>' ) ) ) ) )->offer[0];
+
+		$this->assertSame( '<p>Куртка</p>', (string) $offer->description );
+	}
+
+	/**
+	 * Formats ROZETKA cannot load are left out of the pictures.
+	 *
+	 * @return void
+	 */
+	public function test_unsupported_picture_formats_are_dropped() {
+		$this->assertSame(
+			array( 'https://shop.test/b.webp', 'https://shop.test/d.png' ),
+			Rozetka_Feed::https_pictures( 'https://shop.test/a.avif, https://shop.test/b.webp, https://shop.test/c.svg, https://shop.test/d.png' )
+		);
+	}
+
+	/**
+	 * EAN, weight and dimensions become characteristics; a bad barcode is left out.
+	 *
+	 * @return void
+	 */
+	public function test_ean_weight_and_dimensions_are_params() {
+		$row   = $this->simple_row(
+			array(
+				'GTIN, UPC, EAN, or ISBN' => '4820000000017',
+				'Weight (kg)'             => '1.25',
+				'Length (cm)'             => '30',
+				'Width (cm)'              => '20',
+				'Height (cm)'             => '',
+			)
+		);
+		$offer  = $this->offers( $this->process( array( 'kind' => 'simple', 'row' => $row ) ) )->offer[0];
+		$params = array();
+
+		foreach ( $offer->param as $param ) {
+			$params[ (string) $param['name'] ] = (string) $param;
+		}
+
+		$this->assertSame( '4820000000017', $params['EAN'] );
+		$this->assertSame( '1.25 кг', $params['Вага'] );
+		$this->assertSame( '30 см', $params['Довжина'] );
+		$this->assertSame( '20 см', $params['Ширина'] );
+		$this->assertArrayNotHasKey( 'Висота', $params );
+
+		$this->assertSame( array(), Rozetka_Feed::extra_params( array( 'GTIN, UPC, EAN, or ISBN' => '12-34' ), null ) );
+	}
+
+	/**
+	 * A variation without its own barcode or weight takes the parent's.
+	 *
+	 * @return void
+	 */
+	public function test_extra_params_fall_back_to_the_parent() {
+		$this->assertSame(
+			array( array( 'EAN', '12345678' ), array( 'Вага', '0.5 кг' ) ),
+			Rozetka_Feed::extra_params( array( 'Weight (kg)' => '' ), array( 'GTIN, UPC, EAN, or ISBN' => '12345678', 'Weight (kg)' => '0.500' ) )
+		);
+	}
+
+	/**
+	 * Long duplicate names keep the suffix that makes them unique.
+	 *
+	 * @return void
+	 */
+	public function test_long_duplicate_names_keep_the_unique_suffix() {
+		$this->settings['article_in_name'] = '1';
+
+		$unit = $this->group_unit(
+			array(
+				'a' => 'XL',
+				'b' => 'XL',
+			)
+		);
+
+		$long                       = str_repeat( 'Дуже довга назва ', 20 );
+		$unit['parent']['Name']     = $long;
+		$unit['children'][0]['Name'] = $long;
+		$unit['children'][1]['Name'] = $long;
+		$unit['children'][0]['SKU']  = '';
+		$unit['children'][1]['SKU']  = '';
+
+		$offers = $this->offers( $this->process( $unit ) )->offer;
+		$names  = array( (string) $offers[0]->name, (string) $offers[1]->name );
+
+		$this->assertCount( 2, array_unique( $names ), 'Names stay unique' );
+		$this->assertLessThanOrEqual( 255, mb_strlen( $names[1] ) );
+		$this->assertStringEndsWith( '(102) (P-100)', $names[1], 'The offer id and the article survive the cut' );
+	}
 }

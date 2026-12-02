@@ -333,6 +333,8 @@ class XML_Stock_Updater {
 			. ( $this->update_stock_qty ? ' (кількість оновлюється)' : '' )
 		);
 
+		Page_Cache::begin_batch();
+
 		try {
 			// The whole feed is downloaded to a local file first: a connection dropped half way
 			// is then a download failure (the feed is unreachable, stock is kept for a grace
@@ -392,16 +394,20 @@ class XML_Stock_Updater {
 		} catch ( Exception $e ) {
 			$this->report_problem( 'error', 'Помилка оновлення: ' . $e->getMessage() );
 		} finally {
-			if ( '' !== $this->feed_temp && file_exists( $this->feed_temp ) ) {
-				wp_delete_file( $this->feed_temp );
+			try {
+				if ( '' !== $this->feed_temp && file_exists( $this->feed_temp ) ) {
+					wp_delete_file( $this->feed_temp );
+				}
+
+				$this->feed_temp   = '';
+				$this->feed_source = '';
+
+				$this->cleanup_resources();
+				$this->send_report( microtime( true ) - $start_time );
+				$this->release_run_lock();
+			} finally {
+				Page_Cache::end_batch();
 			}
-
-			$this->feed_temp   = '';
-			$this->feed_source = '';
-
-			$this->cleanup_resources();
-			$this->send_report( microtime( true ) - $start_time );
-			$this->release_run_lock();
 		}
 	}
 
@@ -435,6 +441,7 @@ class XML_Stock_Updater {
 		 * @param array      $args {
 		 *     @type int      $slot       Supplier slot.
 		 *     @type string   $xml_url    Feed URL.
+		 *     @type string   $xml_file   Local copy of the feed this run parsed (may be empty).
 		 *     @type string   $sku_prefix SKU prefix.
 		 *     @type string[] $skus       Feed offer ids (without prefix) that matched no product.
 		 *     @type float    $deadline   Unix time to stop by (0 = no limit).
@@ -446,6 +453,8 @@ class XML_Stock_Updater {
 			array(
 				'slot'       => $this->slot,
 				'xml_url'    => $this->xml_url,
+				// The copy this run already parsed: same offers, no second download.
+				'xml_file'   => $this->feed_source,
 				'sku_prefix' => (string) $this->sku_prefix,
 				'skus'       => $skus,
 				'deadline'   => $this->max_execution_time > 0 ? $start_time + $this->max_execution_time - 20 : 0,
@@ -594,11 +603,10 @@ class XML_Stock_Updater {
 	 * Clean up resources after processing
 	 */
 	private function cleanup_resources() {
-		f2000cs_flush_transients_cache();
+		// Free only this PHP process memory. The shared/persistent cache is
+		// invalidated per changed product by Page_Cache, not wiped globally.
 		f2000cs_flush_runtime_cache();
 		gc_collect_cycles();
-
-		f2000cs_cleanup_wc_transients();
 	}
 
 	/**
@@ -1005,12 +1013,13 @@ class XML_Stock_Updater {
 			return false;
 		}
 
-		$parent_id = (int) $product->get_id();
-		$expected  = $this->parent_stock_status_from_children( $parent_id );
+		$parent_id       = (int) $product->get_id();
+		$expected_status = $this->parent_stock_status_from_children( $parent_id );
 
-		if ( (string) get_post_meta( $parent_id, '_stock_status', true ) !== $expected ) {
-			f2000cs_update_stock_status( $parent_id, $expected );
+		if ( (string) get_post_meta( $parent_id, '_stock_status', true ) !== $expected_status ) {
+			f2000cs_update_stock_status( $parent_id, $expected_status );
 			wc_delete_product_transients( $parent_id );
+			Page_Cache::mark_changed( $parent_id );
 		}
 
 		return true;
@@ -1043,8 +1052,20 @@ class XML_Stock_Updater {
 		return $instock_count > 0 ? 'instock' : 'outofstock';
 	}
 
-	private function sync_parent_stock_status( $parent_id ) {
-		f2000cs_update_stock_status( $parent_id, $this->parent_stock_status_from_children( $parent_id ) );
+	/**
+	 * Sync a variable parent with its variations, without rewriting an unchanged status.
+	 *
+	 * @param int $parent_id Parent ID.
+	 * @return void
+	 */
+	private function sync_parent_stock_status( $parent_id ): void {
+		$expected_status = $this->parent_stock_status_from_children( $parent_id );
+
+		if ( (string) get_post_meta( $parent_id, '_stock_status', true ) === $expected_status ) {
+			return;
+		}
+
+		f2000cs_update_stock_status( $parent_id, $expected_status );
 		wc_delete_product_transients( $parent_id );
 	}
 
@@ -1190,7 +1211,6 @@ class XML_Stock_Updater {
 			$this->sync_price_changed_parents();
 
 			if ( $batch_index % 10 === 0 ) {
-				f2000cs_flush_transients_cache();
 				f2000cs_flush_runtime_cache();
 				gc_collect_cycles();
 			}
@@ -1246,10 +1266,6 @@ class XML_Stock_Updater {
 				'info'
 			);
 		}
-
-		if ( function_exists( 'rocket_clean_domain' ) ) {
-			\rocket_clean_domain();
-		}
 	}
 
 	/**
@@ -1286,10 +1302,13 @@ class XML_Stock_Updater {
 			wc_delete_product_transients( $product_id );
 
 			if ( $product_type === 'variation' ) {
-				$parent_id = $product->get_parent_id();
+				$parent_id = (int) $product->get_parent_id();
 				if ( $parent_id ) {
 					$this->sync_parent_stock_status( $parent_id );
+					Page_Cache::mark_changed( $parent_id );
 				}
+			} else {
+				Page_Cache::mark_changed( $product_id );
 			}
 
 			// Note: We do NOT automatically update all variations for variable products
@@ -1298,6 +1317,7 @@ class XML_Stock_Updater {
 			// Fallback to standard WooCommerce API if needed
 			$product->set_stock_status( $stock_status );
 			$product->save();
+			Page_Cache::mark_changed( $product->get_id() );
 		}
 
 		return true; // Stock status was changed
@@ -1325,6 +1345,16 @@ class XML_Stock_Updater {
 		// for thousands of products per run.
 		f2000cs_update_stock_quantity( $product->get_id(), $quantity );
 		wc_delete_product_transients( $product->get_id() );
+
+		$page_product_id = (int) $product->get_id();
+		if ( method_exists( $product, 'is_type' ) && $product->is_type( 'variation' ) && method_exists( $product, 'get_parent_id' ) ) {
+			$parent_id = (int) $product->get_parent_id();
+			if ( $parent_id ) {
+				$page_product_id = $parent_id;
+			}
+		}
+
+		Page_Cache::mark_changed( $page_product_id );
 
 		return true;
 	}
@@ -1428,7 +1458,12 @@ class XML_Stock_Updater {
 
 			// The parent's price range, «sale» badge and lookup row follow its variations.
 			if ( $product->is_type( 'variation' ) && $product->get_parent_id() ) {
-				$this->price_changed_parents[ $product->get_parent_id() ] = true;
+				$parent_id = (int) $product->get_parent_id();
+
+				Page_Cache::mark_changed( $parent_id );
+				$this->price_changed_parents[ $parent_id ] = true;
+			} else {
+				Page_Cache::mark_changed( $product_id );
 			}
 		}
 
@@ -1449,6 +1484,8 @@ class XML_Stock_Updater {
 		foreach ( array_keys( $this->price_changed_parents ) as $parent_id ) {
 			\WC_Product_Variable::sync( $parent_id );
 			wc_delete_product_transients( $parent_id );
+
+			Page_Cache::mark_changed( (int) $parent_id );
 		}
 
 		$this->price_changed_parents = array();
@@ -1514,17 +1551,30 @@ class XML_Stock_Updater {
 		);
 		// phpcs:enable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare
 
+		$parents_to_sync      = array();
+		$variations_out_count = 0;
+
 		foreach ( $missing_variation_ids as $vid ) {
+			$vid = (int) $vid;
+
+			if ( 'outofstock' === (string) get_post_meta( $vid, '_stock_status', true ) ) {
+				continue;
+			}
+
 			f2000cs_update_stock_status( $vid, 'outofstock' );
 			wc_delete_product_transients( $vid );
+			++$variations_out_count;
 
-			$parent_id = (int) get_post_field( 'post_parent', $vid );
+			$parent_id = (int) wp_get_post_parent_id( $vid );
 			if ( $parent_id ) {
-				$this->sync_parent_stock_status( $parent_id );
+				$parents_to_sync[ $parent_id ] = true;
 			}
 		}
 
-		$variations_out_count = count( $missing_variation_ids );
+		foreach ( array_keys( $parents_to_sync ) as $parent_id ) {
+			$this->sync_parent_stock_status( $parent_id );
+			Page_Cache::mark_changed( $parent_id );
+		}
 		if ( $variations_out_count > 0 ) {
 			$this->send_telegram_message(
 				"🔻 Варіацій переведено в 'Немає в наявності': {$variations_out_count}"
@@ -1567,34 +1617,43 @@ class XML_Stock_Updater {
 			)
 		);
 
-		$count = 0;
+		$count           = 0;
+		$parents_to_sync = array();
 
 		foreach ( (array) $rows as $row ) {
+			$row_id = (int) $row->id;
+
 			// Same rule as a valid run: while quantities are frozen, a product with managed
 			// stock follows its quantity — later runs would never bring its status back.
 			if ( $this->keep_managed_status ) {
-				$product = wc_get_product( (int) $row->id );
+				$product = wc_get_product( $row_id );
 				if ( $product && $product->managing_stock() ) {
 					continue;
 				}
 			}
 
-			f2000cs_update_stock_status( (int) $row->id, 'outofstock' );
-			wc_delete_product_transients( (int) $row->id );
+			// Already off sale: do not rewrite the meta or invalidate the cache again.
+			if ( 'outofstock' === (string) get_post_meta( $row_id, '_stock_status', true ) ) {
+				continue;
+			}
+
+			f2000cs_update_stock_status( $row_id, 'outofstock' );
+			wc_delete_product_transients( $row_id );
 			++$count;
-		}
 
-		// Variable parents without their own prefixed SKU follow their variations.
-		$parents = array();
-
-		foreach ( (array) $rows as $row ) {
 			if ( 'product_variation' === $row->type && (int) $row->parent > 0 ) {
-				$parents[ (int) $row->parent ] = true;
+				$parent_id                     = (int) $row->parent;
+				$parents_to_sync[ $parent_id ] = true;
+				Page_Cache::mark_changed( $parent_id );
+			} else {
+				Page_Cache::mark_changed( $row_id );
 			}
 		}
 
-		foreach ( array_keys( $parents ) as $parent_id ) {
+		// Variable parents without their own prefixed SKU follow their variations.
+		foreach ( array_keys( $parents_to_sync ) as $parent_id ) {
 			$this->sync_parent_stock_status( $parent_id );
+			Page_Cache::mark_changed( $parent_id );
 		}
 
 		$this->report['off_sale'] = $count;
@@ -1736,6 +1795,7 @@ class XML_Stock_Updater {
 		delete_post_meta( $product_id, self::AUTO_DRAFT_META );
 		delete_post_meta( $product_id, self::AUTO_DRAFT_FROM_META );
 		wc_delete_product_transients( $product_id );
+		Page_Cache::mark_changed( $product_id );
 
 		return true;
 	}
@@ -1787,6 +1847,7 @@ class XML_Stock_Updater {
 					update_post_meta( $product->ID, self::AUTO_DRAFT_FROM_META, $previous_status );
 
 					wc_delete_product_transients( $product->ID );
+					Page_Cache::mark_changed( (int) $product->ID, true );
 				} else {
 					f2000cs_log(
 						sprintf( 'Failed to draft missing product #%d: %s', (int) $product->ID, $result->get_error_message() ),

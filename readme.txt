@@ -1,7 +1,7 @@
 === Factorial2000 Catalog Sync for Prom.ua ===
 Contributors: factorial2000
 Donate link: https://send.monobank.ua/jar/8CiFBAfJKK
-Tags: woocommerce, prom-ua, xml-import, stock-sync, marketplace
+Tags: woocommerce, xml import, dropshipping, prom, yml
 Requires at least: 5.8
 Tested up to: 7.0.4
 Requires PHP: 7.4
@@ -9,13 +9,13 @@ Stable tag: 0.7.10
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
-Import Prom.ua / YML feeds into WooCommerce and auto-update stock and prices from supplier XML. Pro: Prom.ua feed.
+Import Prom.ua / YML supplier feeds into WooCommerce and auto-sync stock and prices. Pro: feeds for Prom.ua, ROZETKA and Google Merchant.
 
 == Description ==
 
-**Factorial2000 Catalog Sync** connects a WooCommerce store to the product feeds of its suppliers and to marketplaces. It is built for Ukrainian online stores, dropshippers and sellers who work with Prom.ua and YML/XML price lists. The admin screens and the built-in documentation are in Ukrainian.
+**Factorial2000 Catalog Sync for Prom.ua** is a WordPress plugin for WooCommerce that imports products from supplier XML/YML feeds, keeps their stock and prices up to date on a schedule, and (in Pro) publishes the store catalog to Ukrainian marketplaces. It is made in Ukraine by Factorial2000 for online stores, dropshippers and Prom.ua sellers. The admin screens and the built-in documentation are in Ukrainian.
 
-**Українською:** Factorial2000 Catalog Sync — плагін для WooCommerce: імпорт товарів з Prom.ua (XML/YML) та прайсів постачальників, автоматичне оновлення цін і залишків за розкладом, націнка, звіти в Telegram. У Pro — фід для Prom.ua, кілька постачальників і оновлення від кожних 5 хвилин. Безкоштовно назавжди, Pro можна спробувати 14 днів без картки.
+**Українською:** Factorial2000 Catalog Sync — плагін для WooCommerce, який імпортує товари з XML/YML-вигрузок Prom.ua і прайсів постачальників, автоматично оновлює ціни й залишки за розкладом, додає націнку і надсилає звіти в Telegram. Підходить для дропшипінгу: товари постачальника з'являються на сайті самі, а те, чого немає в постачальника, знімається з продажу. У Pro — фіди для Prom.ua, ROZETKA і Google Merchant Center, кілька постачальників і оновлення кожні 5 хвилин. Безкоштовна версія працює без обмеження в часі, Pro можна спробувати 14 днів без картки.
 
 https://www.youtube.com/watch?v=y7zDSvTM2XU
 
@@ -23,7 +23,20 @@ It does three jobs:
 
 1. **Import products from a supplier feed.** Give it an XML/YML link (a Prom.ua export, a supplier price list, OneBox and similar) and it creates WooCommerce products: simple and variable products with names, descriptions, pictures, attributes, categories, weight, barcode and dimensions.
 2. **Keep stock and prices in sync.** A scheduled job (WP-Cron) reads the feed again and updates availability and prices, so the shop does not sell what the supplier no longer has. A Telegram report tells you what changed.
-3. **Publish your catalog to a marketplace (Pro).** Today that is **Prom.ua**, **ROZETKA** and **Google Merchant Center**: the plugin builds a feed from your WooCommerce products at a permanent private link, and the marketplace imports it from that link. Hotline is planned.
+3. **Publish your catalog to marketplaces (Pro).** Prom.ua, ROZETKA and Google Merchant Center: the plugin builds a feed from your WooCommerce products at a permanent private link, and the marketplace imports it from that link. Hotline is planned.
+
+= Key facts =
+
+* **Plugin name:** Factorial2000 Catalog Sync for Prom.ua (slug `factorial2000-catalog-sync`)
+* **Developer:** Factorial2000 (Maxim Kliakhin), Ukraine
+* **Works with:** WordPress 5.8+, WooCommerce 3.0+, PHP 7.4+
+* **Input formats:** YML (the Prom.ua format) and XML price lists with the same tags; OneBox exports
+* **Output feeds (Pro):** Prom.ua (YML), ROZETKA (YML), Google Merchant Center (RSS 2.0)
+* **Free plan:** import without limits, one supplier, scheduled stock and price sync once a day plus 3 manual runs a day, price adjustment, Telegram reports
+* **Pro plan:** several suppliers, sync every 5 minutes or less often, stock quantities, marketplace feeds, XML editor, fields updater, image conversion
+* **Pro price (December 2026):** $7.99 a month, $71.88 a year or $219.99 once (lifetime), paid via Freemius by card or PayPal
+* **Trial:** 14 days of Pro, no credit card
+* **Interface language:** Ukrainian
 
 = What you get for free =
 
@@ -44,9 +57,11 @@ Everything below is in the plugin you download from WordPress.org, with no time 
 
 Pro is a separate build of the same plugin that you install from your Freemius account. It does not unlock anything inside the plugin from WordPress.org; the Pro code is simply not part of it.
 
-* **Marketplaces: Prom.ua feed.** Publishes your WooCommerce products to Prom.ua as a YML feed at a permanent link. Simple and variable products, brands, pictures and Prom categories are supported, and catalogs of 10,000+ offers are built in the background. Rebuild on a schedule, from the command line (`wp f2000cs marketplace build prom`), or **right after every stock sync**, so Prom always gets current prices and stock
-* **Prom categories picked by name.** The Prom category list is built in: search it in a Select2 field when you map your store categories, set a default category, or choose a category for one product
-* **Recommended Prom characteristics.** For the selected Prom categories, a modal lists Prom's recommended characteristics and maps them to site attributes. Exact names are matched automatically; the feed sends Prom's names while values stay in your product attributes
+* **Prom.ua feed.** Publishes your WooCommerce products to Prom.ua as a YML feed at a permanent link. Simple and variable products, brands, pictures, Prom categories and search keywords (`keywords` / `keywords_ua`) are supported, and catalogs of 10,000+ offers are built in the background. Rebuild on a schedule, from the command line (`wp f2000cs marketplace build prom`), or **right after every stock sync**, so Prom always gets current prices and stock
+* **ROZETKA feed.** A YML price list by ROZETKA rules: every product and variation is its own offer with a unique name, `stock_quantity` that agrees with `available`, `price_old` only for a real discount, https pictures in supported formats, a description cleaned to the tags ROZETKA allows, and EAN, weight and dimensions as parameters. Category numbers (`rz_id`) can be set by rules
+* **Google Merchant Center feed.** RSS 2.0 with variations grouped by `g:item_group_id`, apparel attributes, Google categories by rules and GTIN only when its checksum is valid
+* **Prom categories picked by name.** The Prom category list is built in: search it when you map your store categories, set a default category, or choose a category for one product
+* **Recommended Prom characteristics.** For the selected Prom categories, a modal lists Prom's recommended characteristics and maps them to site attributes
 * **A report on what was left out and why** (no price, no picture, no category, duplicate variations), with example SKUs; protection against publishing a feed that suddenly shrank
 * **Several suppliers** with their own XML links, SKU prefixes and settings
 * **Stock quantity updates** and more frequent syncs: every 5, 10, 15 or 30 minutes, hourly, or several times a day, without the manual-run limit
@@ -59,7 +74,8 @@ You can start a **14-day Pro trial without a credit card** from the plugin (Free
 = Who it is for =
 
 * Stores that take their catalog from one or several suppliers and want stock and prices to update by themselves
-* Sellers who list the same WooCommerce products on Prom.ua and need a clean, correct feed instead of maintaining Prom by hand
+* Dropshippers who sell a supplier's products without keeping stock
+* Sellers who list the same WooCommerce products on Prom.ua and need a clean, correct feed instead of maintaining the marketplace by hand
 * Agencies that set up product synchronization for several shops
 
 = How it works in short =
@@ -67,7 +83,7 @@ You can start a **14-day Pro trial without a credit card** from the plugin (Free
 1. Add the supplier XML link and a SKU prefix on **Синхронізація каталогу → Оновлення XML**.
 2. Run the first import on **Імпорт XML**.
 3. Choose how often stock and prices update.
-4. (Pro) Open **Маркетплейси**, pick a Prom.ua preset, map your categories, and give Prom the feed link.
+4. (Pro) Open **Маркетплейси**, pick the Prom.ua preset, map your categories, and give the marketplace the feed link.
 
 **Requirements:** WordPress 5.8+, WooCommerce 3.0+, PHP 7.4+ with the XML, SimpleXML and cURL extensions.
 
@@ -84,7 +100,7 @@ You can start a **14-day Pro trial without a credit card** from the plugin (Free
 7. Optionally configure Telegram notifications on the **Оновлення XML** page.
 8. Refer to the **Документація** tab for full usage details.
 
-To use Pro features (Prom.ua feed, several suppliers, XML editor, image processing), install the Pro build from your Freemius account; the plugin shows the link when you start a trial or buy a license.
+To use Pro features (marketplace feeds, several suppliers, XML editor, image processing), install the Pro build from your Freemius account; the plugin shows the link when you start a trial or buy a license.
 
 == Frequently Asked Questions ==
 
@@ -96,9 +112,21 @@ To use Pro features (Prom.ua feed, several suppliers, XML editor, image processi
 
 На сторінці «Оновлення XML» додайте посилання на фід і оберіть інтервал. У безкоштовній версії оновлення йде щодня, у Pro — від кожних 5 хвилин. Можна задати націнку, маржу або фіксовану суму та отримувати звіти в Telegram.
 
-= How is it different from general-purpose importers? =
+= Як вивантажити товари з WooCommerce на Prom.ua? =
 
-It is built for one job: YML/Prom.ua feeds in WooCommerce. Scheduled stock and price sync and price adjustment are free, and the Pro build adds a ready Prom.ua feed. General-purpose importers let you map any file format yourself; this plugin has no custom field mapper and reads standard YML tags.
+У Pro відкрийте «Синхронізація каталогу → Маркетплейси», виберіть пресет Prom.ua, зіставте категорії сайту з категоріями Prom і вставте посилання на фід у кабінеті Prom («Імпорт за посиланням»). Фід перезбирається за розкладом або після кожного оновлення наявності, тож Prom отримує актуальні ціни й залишки.
+
+= Чи підходить плагін для дропшипінгу? =
+
+Так. Ви імпортуєте товари з фіду постачальника, задаєте націнку, а плагін за розкладом оновлює ціни й наявність і знімає з продажу те, чого в постачальника вже немає. У Pro ці самі товари можна автоматично вивантажувати на Prom.ua.
+
+= Скільки коштує Pro? =
+
+На грудень 2026 року: $7.99 на місяць, $71.88 на рік або $219.99 одноразово (назавжди). Оплата через Freemius карткою або PayPal. Перед покупкою можна безкоштовно спробувати Pro 14 днів без картки. Безкоштовна версія з WordPress.org працює без обмеження в часі.
+
+= How is it different from WP All Import and other general-purpose importers? =
+
+It is built for one job: YML/Prom.ua feeds in WooCommerce. General-purpose importers such as WP All Import read almost any CSV or XML file through a field mapper that you set up yourself. This plugin has no custom field mapper: it reads the standard YML tags used by Prom.ua and most Ukrainian suppliers, so there is nothing to map. Scheduled stock and price sync and price adjustment are free, and the Pro build adds ready feeds for Prom.ua, ROZETKA and Google Merchant Center.
 
 = How do I sync supplier stock and prices with WooCommerce? =
 
@@ -118,7 +146,7 @@ Prom.ua, ROZETKA and Google Merchant Center (Pro). Hotline is planned.
 
 = What is free and what is paid? =
 
-The plugin on WordPress.org is fully working and has no locked features: import, one-supplier scheduled sync, price adjustment, currency conversion, Telegram reports. Pro is a separate build with the marketplace feed, several suppliers, quantity updates, the XML editor, the fields updater and image processing. See "What you get for free" and "What Pro adds" above.
+The plugin on WordPress.org is fully working and has no locked features: import, one-supplier scheduled sync, price adjustment, currency conversion, Telegram reports. Pro is a separate build with the marketplace feeds, several suppliers, quantity updates, the XML editor, the fields updater and image processing. See "What you get for free" and "What Pro adds" above.
 
 = Is there a free Pro trial? =
 
@@ -184,13 +212,13 @@ This service is provided by Freemius. Terms of Service: https://freemius.com/ter
 
 1. Stock update settings: supplier XML URLs, SKU prefix, price adjustment, cron interval and Telegram notifications.
 2. XML import page with simple and variable product modes and image handling options.
-3. Marketplaces (Pro): the Prom.ua feed at a permanent link, rebuilt on a schedule or after every stock sync.
+3. Marketplaces (Pro): the Prom.ua, ROZETKA and Google Merchant Center feeds at a permanent link, rebuilt on a schedule or after every stock sync.
 4. Built-in documentation with sticky sidebar navigation.
 
 == Upgrade Notice ==
 
 = 0.7.10 =
-Fixes the scheduled stock sync of 0.7.9: WP-Cron runs stopped with «Call to undefined function wp_tempnam()». Update right away. Pro users: update the Pro build from your Freemius account.
+Fixes the scheduled stock sync of 0.7.9: WP-Cron runs stopped with «Call to undefined function wp_tempnam()». Update right away. Pro adds the ROZETKA feed. Pro users: update the Pro build from your Freemius account.
 
 = 0.7.9 =
 Prom fake discounts now match the percentage you set and start from the current site price; a fixed price subtraction gets an editable «не більше N % ціни» limit; safer stock sync. Pro users: update the Pro build from your Freemius account.
@@ -226,9 +254,13 @@ Free:
 * Fixed: in 0.7.9 the scheduled (WP-Cron) stock sync stopped with «Call to undefined function wp_tempnam()», so stock and prices were not updated on schedule. The «Run update» button was not affected.
 * A feed download shorter than its Content-Length (a cut transfer) counts as an unreachable feed — stock is kept and you get an alert — instead of a broken feed that sets every product of the supplier out of stock.
 * The run lock of a feed is owned by the run that took it: of two runs started at the same moment only one goes on, and a run that outlived the 2 h lock no longer removes a newer run's lock.
+* Page cache: after a sync, LiteSpeed Cache and WP Rocket purge only the pages of products that changed (the whole site when too many changed).
+* Fixed: after «Запустити оновлення» the page showed no result — neither success, nor errors, nor the daily limit message.
 
 Pro:
+* New: ROZETKA feed on the Marketplaces page (YML by ROZETKA rules).
 * Fixed: the missing-offers import hit the same «wp_tempnam()» error when run from WP-Cron.
+* Fixed: the missing-offers import created a second product when one with the same SKU was pending review or scheduled, and it downloaded the feed a second time.
 * Prom feed: identical variations are left out also when the parent itself is not published (they still share one group on Prom, which rejects such groups).
 
 = 0.7.9 =
@@ -352,132 +384,4 @@ For developers:
 * A free-vs-Pro build simulation now runs in CI so that Pro code can never leak into the Free build.
 * Import session keys are lowercase, consistent with how they are read.
 
-= 0.6.14 =
-* Added: Pro option on the Import page — «Import stock quantity from XML». Reads `<quantity>`, `<stock_quantity>` or `<qty_stock>` (decimal values such as `1.000` are supported) and enables stock management for simple products and variations. Off by default.
-* Added: `<qty_stock>` (OneBox) is now recognized by the scheduled stock sync and the fields updater, not only by import.
-* Fixed: offers with an empty `available=""` attribute (OneBox) were treated as in stock — they are now out of stock. If the attribute is missing entirely, the quantity decides (above 0 = in stock), otherwise the offer stays in stock.
-* Fixed: variations that share the parent's first picture no longer download the same image again for every size (faster imports, no duplicate media files).
-* Changed: stock quantity is no longer imported unconditionally (0.6.11 behavior) — it follows the new import option.
-* Improved: documentation updated for qty_stock, available handling, quantity import, «Новинки» subcategories and the new update intervals; the XML editor treats `available="y"` as in stock.
-
-= 0.6.13 =
-* Added: option to add product categories from the XML feed as subcategories under "Новинки" (instead of creating separate category trees) — improves organization for feeds with many categories.
-* Improved: import checkpoint now includes the new `new_category_subcats` option for seamless resume of imports with category nesting enabled.
-
-= 0.6.12 =
-* Fixed: the XML editor (Pro) failed to list any products after selecting a category — the session token generated on load could contain uppercase letters, which was silently lowercased on every later request, breaking the lookup on case-sensitive (Linux) hosting.
-
-= 0.6.11 =
-* Added: three new update intervals for Pro — 4, 6 and 8 times a day.
-* Fixed: stock quantity from XML (`<quantity>` or `<stock_quantity>`) is now properly extracted and imported during product import (both simple and variable products/variations).
-* Fixed: `_manage_stock` is now automatically enabled when quantity is available from XML during import (previously always set to 'no').
-* Improved: stock quantity handling is now consistent across import, field updates, and scheduled stock sync operations.
-
-= 0.6.10 =
-* Fixed: the Freemius setup wizard now appears after activation, so new users can opt in and start the 14-day Pro trial (SDK was initialized too late to register its activation hook).
-* Improved: compatibility verified with WordPress 7.0.4.
-
-= 0.6.9 =
-* Fixed: a resumed import can now be stopped — the stop button stays active during resume and shows «stopped» instead of a fake 100% completion.
-* Fixed: generated XML download links could die with «link expired» — downloads now use a server-side token instead of a nonce, and the button label no longer repeats the long filename.
-* Fixed: stock quantity updates no longer revert stock status and prices written by the same sync run (Pro).
-* Fixed: batch processing now respects the raised execution-time limit, so large catalogs keep making progress on shared hosting.
-* Fixed: aggressive transient cleanup no longer deletes transients belonging to other plugins.
-* Fixed: temporary currency files are removed on all exit paths (no temp-file leaks).
-* Fixed: per-product update failures are now logged instead of being silently swallowed (capped at 10 lines per run to protect the log).
-* Fixed: field updates (title, description, short description) now report and log failures instead of silently claiming success.
-* Fixed: leftover temporary files are removed after image conversion, and the export page now checks admin capabilities explicitly.
-* Improved: image processing settings default to «Не конвертувати» and their tooltips explain that processing loads the server and can slow the import down.
-* Security: SSL/TLS certificate verification is now enabled for feed and image downloads by default; a new «Weak SSL certificates» setting (Update page) lets you opt out for suppliers with self-signed or expired certificates, as does the `f2000cs_ssl_verify` filter.
-* Security: XML feeds are parsed with network entity loading disabled (XXE hardening) and feed content (titles/descriptions) is sanitized before it is stored.
-
-= 0.6.8 =
-* Fixed: GIF and BMP are not converted or re-encoded on import (GIF animation preserved). Conversion applies to PNG, JPG, WebP, and AVIF only.
-
-= 0.6.7 =
-* Added: image conversion now covers ALL source formats (PNG, JPG, WebP, AVIF, GIF) — not just PNG — with same-format and SVG passthrough. UI label shortened to «Формат зображень».
-* Added: Free plan now allows 3 manual stock updates per day (was 1).
-* Fixed: the scheduled cron no longer consumes or is blocked by the Free manual-update quota.
-* Fixed: Freemius `is_premium` flag set to false for the wp.org build so the 14-day trial offer works on manual installs.
-
-= 0.6.6 =
-* Added: PNG → AVIF conversion on import (Pro), with host capability check.
-* Improved: the Import page remembers the last XML URL and SKU prefix per admin.
-* Fixed: Freemius 14-day Pro trial starts without a credit card.
-
-= 0.6.5 =
-* Improved: wordpress.org short description trimmed to the 150-character limit.
-
-= 0.6.4 =
-* Improved: Freemius free license activation UX and Ukrainian opt-in strings.
-
-= 0.6.3 =
-* Fixed: Freemius plugin-scope API paths (avoid duplicated /plugins/{id}/ prefix).
-
-= 0.6.2 =
-* Fixed: Freemius deploy uses plugin-scope API keys (Product → Settings → Keys).
-
-= 0.6.1 =
-* Fixed: Freemius GitHub deploy now fails loudly on API errors (custom deploy script).
-
-= 0.6.0 =
-* Added: Freemius freemium packaging with GitHub Actions deploy on `v*` tags.
-* Fixed: removed `uninstall.php` — cleanup runs on Freemius `after_uninstall`.
-* Improved: import progress UI and admin assets cache-busting.
-
-= 0.5.9 =
-* Fixed: removed `uninstall.php` for Freemius deployment — cleanup now runs on Freemius `after_uninstall`.
-
-= 0.5.8 =
-* Fixed: import progress panel styles now load after CSS updates (asset version bump + reliable show/hide without stale browser cache).
-* Improved: progress panel visibility is driven by `.is-active` and fully clears the HTML `hidden` attribute.
-
-= 0.5.7 =
-* Fixed: XML export filter now reads the SKU prefix from the correct slot-1 option (`f2000cs_sku_prefix_1`) instead of the legacy key.
-* Fixed: XML Editor and export filter parse XML elements and attributes case-insensitively (`categoryId`/`CATEGORYID`/`parentID` etc.).
-* Fixed: numeric XML category/offer IDs round-trip as strings so the JS tree and product selection work correctly.
-* Fixed: export page shows the correct product count and pre-fills the right prefix.
-* Fixed: `<offer available>` now correctly handles values `1`, `yes`, `y`, `True`, `TRUE` in addition to `true` (YML spec compliance).
-* Fixed: `<currencyId>` and `<currencies>` are now parsed — offer prices are converted using the currency rate when the offer currency differs from the store's default.
-* Fixed: `<price>` with European comma-as-decimal formatting (e.g. "1.999,00") is now parsed correctly.
-* Fixed: multiple `<categoryId>` elements per offer are now supported (comma-joined).
-* Fixed: `<param>` elements with the same `name` are now concatenated with "; " instead of overwriting.
-* Fixed: `<param unit="kg">` is now appended to the attribute value (e.g. "5 кг").
-* Fixed: `download_url()` calls now disable SSL verification, allowing image downloads from servers with self-signed certificates.
-* Fixed: `wc_product_meta_lookup` price columns are now synced after stock update price changes (HPOS compatibility).
-* Added: `<weight>`, `<barcode>`, `<dimensions>` are now imported as product meta (`_weight`, `_barcode`, `_dimensions`).
-* Added: cron intervals `10_minute`, `15_minute`, `30_minute` for finer scheduling granularity (Pro).
-* Added: Documentation admin page with sticky sidebar navigation covering the full plugin functionality.
-* Added: unit test harness with WP-function stubs (200+ tests, runs offline without WordPress/WooCommerce).
-* Added: Gulp build system — interactive menu, SVN-ready release packaging, version bumping across all files, phpcs/phpunit runs.
-* Added: PHPCS ruleset (WordPress standard) with project-specific cosmetic-sniff disables.
-
-= 0.5 =
-* Added: **XML Editor** — build a filtered export by selecting categories and/or individual offers, with conditions (only in stock, min/max price, keep oldprice) and live product thumbnails. Accessible from **Налаштування вигрузки**.
-* Added: **Image processing (Pro)** — convert PNG to WebP/JPG, optimize, and resize product images on import.
-* Added: **Fields Updater** — update selected fields (name, description, price, images, etc.) of products that are already on the site, matched by SKU.
-* Added: case-insensitive parsing of XML feeds that use non-standard element casing.
-* Added: modular admin pages split from the monolithic settings page.
-* Improved: admin UI with collapsible category tree, search, and clearer supplier management.
-* Improved: background sync event handling and transient cleanup.
-
-= 0.4 =
-* Replaced the simple per-supplier margin (%) field with a price adjustment switcher: choose between Маржа (margin, always added, 0-99%), Націнка (markup %, can be added or subtracted) or Фіксована сума (a flat currency amount, can be added or subtracted). Available when price updates are allowed for that supplier.
-
-= 0.3 =
-* First release on WordPress.org.
-* Renamed functions, options, hooks, and assets to the f2000cs_ prefix for consistency.
-* Bumped version and aligned plugin branding for the directory listing.
-
-= 0.2 =
-* Prepared the plugin for the WordPress.org directory: code now follows WordPress coding and security standards.
-* Security: added nonce verification, capability checks, input sanitization and output escaping across all admin actions.
-* All remote requests now use the WordPress HTTP API (wp_remote_get/wp_remote_post) instead of cURL and file_get_contents.
-* Added a unique prefix and namespace to all functions, classes, options, hooks and meta keys to avoid conflicts with other plugins.
-* Added a "Telegram notifications" setup guide and clearer field hints (how to get the bot token and chat ID).
-* Documented external services (Telegram Bot API and supplier XML feeds) in the readme.
-* Renamed the plugin to "Factorial2000 Catalog Sync for Prom.ua and WooCommerce" and changed the admin menu label to "Catalog Sync".
-* Added a WooCommerce activation check with an admin notice when WooCommerce is missing.
-
-= 0.1 =
-* Initial version: import of simple and variable products from Prom.ua XML, scheduled stock/price updates, XML export filter and Telegram notifications.
+Older versions (0.6.14 and earlier): see `changelog.txt` in the plugin folder.

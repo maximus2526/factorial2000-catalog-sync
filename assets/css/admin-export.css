@@ -25,14 +25,37 @@
 	box-sizing: border-box;
 }
 
-.f2000cs-export-filter-card .form-table th {
-	width: 120px;
-	padding-right: 12px;
+/* The filter card is a narrow side column: WordPress' .card min-width (255px)
+   and a label + field table do not fit it, so the label goes above the field. */
+.f2000cs-export-tools > .f2000cs-export-filter-card {
+	min-width: 0;
 }
 
+.f2000cs-export-filter-card .form-table,
+.f2000cs-export-filter-card .form-table tbody,
+.f2000cs-export-filter-card .form-table tr,
+.f2000cs-export-filter-card .form-table th,
+.f2000cs-export-filter-card .form-table td {
+	display: block;
+	width: 100%;
+	box-sizing: border-box;
+}
+
+.f2000cs-export-filter-card .form-table th {
+	padding: 12px 0 4px;
+}
+
+.f2000cs-export-filter-card .form-table td {
+	padding: 0 0 8px;
+}
+
+.f2000cs-export-filter-card .form-table td input[type="file"],
+.f2000cs-export-filter-card .form-table td input[type="text"],
+.f2000cs-export-filter-card .form-table td input[type="number"],
 .f2000cs-export-filter-card .form-table td .regular-text {
 	width: 100%;
 	max-width: 100%;
+	box-sizing: border-box;
 }
 
 .f2000cs-export-recent__empty {
