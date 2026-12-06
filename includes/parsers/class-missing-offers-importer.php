@@ -118,7 +118,11 @@ class Missing_Offers_Importer extends XML_Parser {
 		\F2000CS\Page_Cache::begin_batch();
 
 		try {
-			return $this->run_import_missing( $skus, $limit, $deadline );
+			return f2000cs_with_import_language(
+				function () use ( $skus, $limit, $deadline ) {
+					return $this->run_import_missing( $skus, $limit, $deadline );
+				}
+			);
 		} finally {
 			\F2000CS\Page_Cache::end_batch();
 		}

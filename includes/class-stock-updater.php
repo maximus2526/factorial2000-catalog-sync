@@ -1557,12 +1557,10 @@ class XML_Stock_Updater {
 		foreach ( $missing_variation_ids as $vid ) {
 			$vid = (int) $vid;
 
-			if ( 'outofstock' === (string) get_post_meta( $vid, '_stock_status', true ) ) {
+			if ( ! $this->take_off_sale( $vid ) ) {
 				continue;
 			}
 
-			f2000cs_update_stock_status( $vid, 'outofstock' );
-			wc_delete_product_transients( $vid );
 			++$variations_out_count;
 
 			$parent_id = (int) wp_get_post_parent_id( $vid );
@@ -1584,6 +1582,41 @@ class XML_Stock_Updater {
 		$missing_products = $this->get_missing_products_details( $missing_skus );
 
 		$this->send_missing_products_report( $missing_products, count( $missing_skus ) );
+	}
+
+	/**
+	 * Take a product or variation off sale: status out of stock and, while quantities
+	 * are synced from the feed, a managed quantity of 0.
+	 *
+	 * A status without the quantity leaves "out of stock, 2 left": the next
+	 * WC_Product::save() (admin edit, order, another integration) recounts the status
+	 * from the quantity and puts an offer the supplier no longer has back on sale.
+	 * Rows already out of stock but still holding a quantity are repaired too.
+	 *
+	 * @param int $product_id Product or variation ID.
+	 * @return bool Whether anything was changed.
+	 */
+	private function take_off_sale( $product_id ) {
+		$product_id = (int) $product_id;
+
+		$status_off = 'outofstock' === (string) get_post_meta( $product_id, '_stock_status', true );
+		$zero_qty   = $this->update_stock_qty
+			&& 'yes' === (string) get_post_meta( $product_id, '_manage_stock', true )
+			&& (float) get_post_meta( $product_id, '_stock', true ) > 0;
+
+		if ( $status_off && ! $zero_qty ) {
+			return false; // Already off sale: do not rewrite the meta or invalidate the cache again.
+		}
+
+		if ( $zero_qty ) {
+			f2000cs_update_stock_quantity( $product_id, 0 );
+		}
+		if ( ! $status_off ) {
+			f2000cs_update_stock_status( $product_id, 'outofstock' );
+		}
+		wc_delete_product_transients( $product_id );
+
+		return true;
 	}
 
 	/**
@@ -1632,13 +1665,10 @@ class XML_Stock_Updater {
 				}
 			}
 
-			// Already off sale: do not rewrite the meta or invalidate the cache again.
-			if ( 'outofstock' === (string) get_post_meta( $row_id, '_stock_status', true ) ) {
+			if ( ! $this->take_off_sale( $row_id ) ) {
 				continue;
 			}
 
-			f2000cs_update_stock_status( $row_id, 'outofstock' );
-			wc_delete_product_transients( $row_id );
 			++$count;
 
 			if ( 'product_variation' === $row->type && (int) $row->parent > 0 ) {

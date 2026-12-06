@@ -500,4 +500,83 @@ final class F2000CS_Unit_XmlParserTest extends F2000CS_Unit_TestCase {
 			'Stock sync must go through XML_Stock_Updater only'
 		);
 	}
+
+	/**
+	 * Russian param names reuse the shop's Ukrainian attributes; unknown names keep the old slug.
+	 *
+	 * @return void
+	 */
+	public function test_attribute_taxonomy_maps_russian_names_to_existing_attributes() {
+		global $wpdb;
+		$wpdb->results_queue[] = array(
+			(object) array( 'attribute_name' => 'razmer', 'attribute_label' => 'Размер' ),
+			(object) array( 'attribute_name' => 'size', 'attribute_label' => 'Розмір' ),
+			(object) array( 'attribute_name' => 'color', 'attribute_label' => '[:uk]Колір[:ru]Цвет[:]' ),
+		);
+
+		$parser = new XML_Parser( 'http://stub.test/x.xml', false );
+
+		$this->assertSame( 'pa_size', F2000CS_Test_Reflection::invoke( $parser, 'attribute_taxonomy', array( 'Размер' ) ), 'Ukrainian label wins over a Russian duplicate' );
+		$this->assertSame( 'pa_size', F2000CS_Test_Reflection::invoke( $parser, 'attribute_taxonomy', array( 'розмір' ) ) );
+		$this->assertSame( 'pa_color', F2000CS_Test_Reflection::invoke( $parser, 'attribute_taxonomy', array( 'Цвет' ) ) );
+		$this->assertSame( 'pa_materyal', F2000CS_Test_Reflection::invoke( $parser, 'attribute_taxonomy', array( 'Материал' ) ) );
+	}
+
+	/**
+	 * "SoftShell|Полиэстер" is two values.
+	 *
+	 * @return void
+	 */
+	public function test_split_attribute_values_on_pipe() {
+		$parser = new XML_Parser( 'http://stub.test/x.xml', false );
+		$parts  = F2000CS_Test_Reflection::invoke( $parser, 'split_attribute_values', array( 'SoftShell|Полиэстер; Фліс' ) );
+
+		$this->assertSame( array( 'SoftShell', 'Полиэстер', 'Фліс' ), $parts );
+	}
+
+	/**
+	 * The parent name loses the size and the separator in front of it.
+	 *
+	 * @return void
+	 */
+	public function test_base_product_name_drops_trailing_separator() {
+		$parser = new XML_Parser( 'http://stub.test/x.xml', false );
+		$name   = F2000CS_Test_Reflection::invoke(
+			$parser,
+			'extract_base_product_name',
+			array( array( 'Куртка тактична SoftShell Shark Skin 01 ESDY, Black MultiCam, S', 'Куртка тактична SoftShell Shark Skin 01 ESDY, Black MultiCam, M' ) )
+		);
+
+		$this->assertSame( 'Куртка тактична SoftShell Shark Skin 01 ESDY, Black MultiCam', $name );
+	}
+
+	/**
+	 * Without the translator the Ukrainian text is stored as is.
+	 *
+	 * @return void
+	 */
+	public function test_translated_text_without_translator_is_plain_ukrainian() {
+		$this->assertSame( 'Привіт', f2000cs_translated_text( 'Привіт', 'Привет' ) );
+		$this->assertSame( 'Привет', f2000cs_translated_text( '', 'Привет' ) );
+		$this->assertTrue( f2000cs_translated_text_unchanged( 'Привіт', 'Привіт', '' ) );
+	}
+
+	/**
+	 * Offers with a _ua variant keep the plain name/description as the Russian text.
+	 *
+	 * @return void
+	 */
+	public function test_extract_offer_data_keeps_russian_text_next_to_ua() {
+		$parser = new XML_Parser( 'http://stub.test/x.xml', false );
+		$offer  = simplexml_load_string( '<offer id="1"><name>Куртка тактическая</name><name_ua>Куртка тактична</name_ua><description>Описание</description><description_ua>Опис</description_ua><price>10</price></offer>' );
+		$data   = F2000CS_Test_Reflection::invoke( $parser, 'extract_offer_data', array( $offer ) );
+
+		$this->assertSame( 'Куртка тактична', $data['title'] );
+		$this->assertSame( 'Куртка тактическая', $data['title_ru'] );
+		$this->assertSame( 'Опис', $data['desc'] );
+		$this->assertSame( 'Описание', $data['desc_ru'] );
+
+		$plain = F2000CS_Test_Reflection::invoke( $parser, 'extract_offer_data', array( simplexml_load_string( '<offer id="2"><name>Шапка</name><price>5</price></offer>' ) ) );
+		$this->assertSame( '', $plain['title_ru'], 'No _ua: the only name is not assumed Russian' );
+	}
 }

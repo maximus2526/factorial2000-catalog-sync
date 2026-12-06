@@ -178,15 +178,17 @@ class Marketplace_Job {
 		file_put_contents( $tmp, '' );
 
 		$state = array(
-			'version'  => self::STATE_VERSION,
-			'phase'    => 0,
-			'offset'   => 0,
-			'tree'     => ( new Marketplace_Category_Tree() )->to_array(),
-			'exported' => 0,
-			'skipped'  => 0,
-			'excluded' => array(),
-			'reasons'  => array(),
-			'started'  => time(),
+			'version'      => self::STATE_VERSION,
+			'phase'        => 0,
+			'offset'       => 0,
+			'tree'         => ( new Marketplace_Category_Tree() )->to_array(),
+			'exported'     => 0,
+			'skipped'      => 0,
+			'excluded'     => array(),
+			'reasons'      => array(),
+			'started'      => time(),
+			// What the units leave for the feed's after_publish().
+			'publish_data' => array(),
 		);
 
 		update_option( self::state_option( $feed->id() ), $state, false );
@@ -296,6 +298,8 @@ class Marketplace_Job {
 					$state['exported'] += (int) $res['exported'];
 					$state['skipped']  += (int) $res['skipped'];
 					$state['reasons']   = Marketplace_Feed::merge_reasons( (array) $state['reasons'], (array) ( $res['reasons'] ?? array() ) );
+
+					$state['publish_data'] = array_replace( (array) ( $state['publish_data'] ?? array() ), (array) ( $res['publish_data'] ?? array() ) );
 
 					foreach ( $res['excluded'] as $sku ) {
 						if ( count( $state['excluded'] ) < self::MAX_REPORT ) {
@@ -624,6 +628,8 @@ class Marketplace_Job {
 		Marketplace_Storage::delete_parts_from( $feed, count( $parts ) + 1 );
 
 		update_option( self::published_option( $id ), (int) $result['exported'], false );
+
+		$feed->after_publish( (array) ( $state['publish_data'] ?? array() ) );
 
 		$published = Marketplace_Storage::parts( $feed );
 

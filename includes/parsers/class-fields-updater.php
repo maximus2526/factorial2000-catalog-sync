@@ -72,7 +72,11 @@ class Fields_Updater extends XML_Parser {
 		Page_Cache::begin_batch();
 
 		try {
-			return $this->run_update_fields( $offset, $limit );
+			return f2000cs_with_import_language(
+				function () use ( $offset, $limit ) {
+					return $this->run_update_fields( $offset, $limit );
+				}
+			);
 		} finally {
 			Page_Cache::end_batch();
 		}
@@ -280,22 +284,24 @@ class Fields_Updater extends XML_Parser {
 	 * @return bool Whether the title changed.
 	 */
 	private function update_title( int $product_id, SimpleXMLElement $offer ): bool {
-		$title = (string) $offer->name;
+		$title    = (string) $offer->name;
+		$title_ru = '';
 
 		if ( ! empty( $offer->name_ua ) ) {
-			$title = (string) $offer->name_ua;
+			$title_ru = trim( wp_strip_all_tags( $title ) );
+			$title    = (string) $offer->name_ua;
 		}
 
 		$title = trim( wp_strip_all_tags( $title ) );
 
-		if ( '' === $title || get_the_title( $product_id ) === $title ) {
+		if ( '' === $title || f2000cs_translated_text_unchanged( get_post_field( 'post_title', $product_id, 'raw' ), $title, $title_ru ) ) {
 			return false;
 		}
 
 		$result = wp_update_post(
 			array(
 				'ID'         => $product_id,
-				'post_title' => $title,
+				'post_title' => f2000cs_translated_text( $title, $title_ru ),
 			),
 			true
 		);
@@ -314,10 +320,12 @@ class Fields_Updater extends XML_Parser {
 	 * @return bool Whether the description changed.
 	 */
 	private function update_description( int $product_id, SimpleXMLElement $offer ): bool {
-		$desc = (string) $offer->description;
+		$desc    = (string) $offer->description;
+		$desc_ru = '';
 
 		if ( ! empty( $offer->description_ua ) ) {
-			$desc = (string) $offer->description_ua;
+			$desc_ru = wp_kses_post( $desc );
+			$desc    = (string) $offer->description_ua;
 		}
 
 		$desc = wp_kses_post( $desc );
@@ -326,14 +334,14 @@ class Fields_Updater extends XML_Parser {
 			return false;
 		}
 
-		if ( get_post_field( 'post_content', $product_id ) === $desc ) {
+		if ( f2000cs_translated_text_unchanged( get_post_field( 'post_content', $product_id, 'raw' ), $desc, $desc_ru ) ) {
 			return false;
 		}
 
 		$result = wp_update_post(
 			array(
 				'ID'           => $product_id,
-				'post_content' => $desc,
+				'post_content' => f2000cs_translated_text( $desc, $desc_ru ),
 			),
 			true
 		);
@@ -355,14 +363,16 @@ class Fields_Updater extends XML_Parser {
 	 * @return bool Whether the short description changed.
 	 */
 	private function update_short_description( int $product_id, SimpleXMLElement $offer ): bool {
-		$short_desc = '';
+		$short_desc    = '';
+		$short_desc_ru = '';
 
 		if ( isset( $offer->short_description ) ) {
 			$short_desc = (string) $offer->short_description;
 		}
 
 		if ( isset( $offer->short_description_ua ) && '' !== trim( (string) $offer->short_description_ua ) ) {
-			$short_desc = (string) $offer->short_description_ua;
+			$short_desc_ru = wp_kses_post( $short_desc );
+			$short_desc    = (string) $offer->short_description_ua;
 		}
 
 		$short_desc = wp_kses_post( $short_desc );
@@ -371,14 +381,14 @@ class Fields_Updater extends XML_Parser {
 			return false;
 		}
 
-		if ( get_post_field( 'post_excerpt', $product_id ) === $short_desc ) {
+		if ( f2000cs_translated_text_unchanged( get_post_field( 'post_excerpt', $product_id, 'raw' ), $short_desc, $short_desc_ru ) ) {
 			return false;
 		}
 
 		$result = wp_update_post(
 			array(
 				'ID'           => $product_id,
-				'post_excerpt' => $short_desc,
+				'post_excerpt' => f2000cs_translated_text( $short_desc, $short_desc_ru ),
 			),
 			true
 		);
@@ -706,38 +716,23 @@ class Fields_Updater extends XML_Parser {
 				continue;
 			}
 
-			$taxonomy_name = $this->sanitize_for_taxonomy( $name );
-			$taxonomy      = 'pa_' . $taxonomy_name;
+			$name = (string) $name;
 
-			if ( strlen( $taxonomy ) > 32 ) {
-				$taxonomy = substr( $taxonomy, 0, 32 );
-			}
-
-			if ( ! taxonomy_exists( $taxonomy ) ) {
-				$this->ensure_global_attribute( $name, $taxonomy_name );
-				register_taxonomy(
-					$taxonomy,
-					array( 'product' ),
-					array(
-						'labels'       => array( 'name' => $name ),
-						'hierarchical' => false,
-						'show_ui'      => true,
-						'query_var'    => true,
-						'rewrite'      => false,
-					)
-				);
-			}
-
-			$term = get_term_by( 'name', $value, $taxonomy );
-			if ( ! $term ) {
-				$term_info = $this->insert_term_with_slug( $value, $taxonomy );
-				if ( is_wp_error( $term_info ) ) {
-					continue;
-				}
-				$slug = get_term( $term_info['term_id'], $taxonomy )->slug;
+			// Keep the taxonomy the parent already uses (an older import may have made the
+			// transliterated one); otherwise the matching shop attribute.
+			$parent_attrs = get_post_meta( (int) wp_get_post_parent_id( $variation_id ), '_product_attributes', true );
+			$legacy       = $this->legacy_attribute_taxonomy( $name );
+			if ( is_array( $parent_attrs ) && isset( $parent_attrs[ $legacy ] ) && taxonomy_exists( $legacy ) ) {
+				$taxonomy = $legacy;
 			} else {
-				$slug = $term->slug;
+				$taxonomy = $this->ensure_attribute_taxonomy( $name );
 			}
+
+			$term = $this->attribute_term( (string) $value, $taxonomy );
+			if ( ! $term ) {
+				continue;
+			}
+			$slug = $term->slug;
 
 			$meta_key = 'attribute_' . $taxonomy;
 			if ( get_post_meta( $variation_id, $meta_key, true ) !== $slug ) {
