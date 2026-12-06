@@ -358,6 +358,13 @@ class Prom_Feed extends Marketplace_Feed {
 	 * @return bool
 	 */
 	public static function row_in_stock( array $row ): bool {
+		// WooCommerce: is_in_stock() is also true on backorder, its stock status is not.
+		$status = Marketplace_Text::clean( $row['Stock status'] ?? '' );
+
+		if ( '' !== $status ) {
+			return 'instock' === $status;
+		}
+
 		$in_stock = Marketplace_Text::parse_bool( $row['In stock?'] ?? '' );
 		$count    = Marketplace_Text::parse_float( $row['Stock'] ?? '' );
 		$count    = null === $count ? 0.0 : $count;
@@ -754,9 +761,10 @@ class Prom_Feed extends Marketplace_Feed {
 	/**
 	 * Reduce a possibly multi-brand vendor to a single registered brand.
 	 *
-	 * Prom rejects unknown combined values like "Kiborg, Militex", so a
-	 * product may need one brand: Militex wins over Kiborg, Kiborg wins over
-	 * the rest, and placeholders ("Без бренду") are dropped.
+	 * Prom rejects unknown combined values like "Brand A, Brand B", so a
+	 * product needs one brand: placeholders ("Без бренду") are dropped, then
+	 * any preferred brands from the `f2000cs_prom_preferred_vendors` filter
+	 * take priority, otherwise the first remaining brand is returned.
 	 *
 	 * @param string $vendor Raw vendor string.
 	 * @return string
@@ -781,9 +789,19 @@ class Prom_Feed extends Marketplace_Feed {
 			return '';
 		}
 
-		foreach ( array( 'militex', 'kiborg' ) as $preferred ) {
+		$preferred_list = function_exists( 'apply_filters' )
+			? (array) apply_filters( 'f2000cs_prom_preferred_vendors', array() )
+			: array();
+
+		foreach ( $preferred_list as $preferred ) {
+			$preferred_lower = Marketplace_Text::lower( (string) $preferred );
+
+			if ( '' === $preferred_lower ) {
+				continue;
+			}
+
 			foreach ( $brands as $brand ) {
-				if ( Marketplace_Text::lower( $brand ) === $preferred ) {
+				if ( Marketplace_Text::lower( $brand ) === $preferred_lower ) {
 					return $brand;
 				}
 			}
@@ -1385,6 +1403,7 @@ class Prom_Feed extends Marketplace_Feed {
 	public function skip_reason_labels(): array {
 		return parent::skip_reason_labels() + array(
 			'duplicate_variations' => __( 'різновиди з однаковими характеристиками', 'factorial2000-catalog-sync' ),
+			'variation_axis_unset' => __( 'різновид без власного розміру чи кольору («будь-який»)', 'factorial2000-catalog-sync' ),
 		);
 	}
 
@@ -1395,11 +1414,14 @@ class Prom_Feed extends Marketplace_Feed {
 	 */
 	private function result(): array {
 		return array(
-			'xml'      => '',
-			'exported' => 0,
-			'skipped'  => 0,
-			'excluded' => array(),
-			'used_ids' => array(),
+			'xml'          => '',
+			'exported'     => 0,
+			'skipped'      => 0,
+			'excluded'     => array(),
+			'used_ids'     => array(),
+			// Product id => variation id a main offer was exported as for the first time;
+			// stored only once the file is published (see after_publish()).
+			'publish_data' => array(),
 		);
 	}
 
@@ -1458,8 +1480,8 @@ class Prom_Feed extends Marketplace_Feed {
 		if ( $parent_row ) {
 			$hints = Prom_Variations::infer_size_hints( $parent_row, array( $row ) );
 			$sh    = $hints[ $vid ] ?? null;
-			$axes  = Prom_Variations::group_variation_axis_list( $parent_row );
-			$pv    = Prom_Variations::params_pick_for_variation( $parent_row, $row, $sh, $axes, 0 );
+			$axes  = Prom_Variations::group_variation_axis_list( $parent_row, array( $row ) );
+			$pv    = Prom_Variations::params_pick_for_variation( $parent_row, $row, $sh, $axes );
 		} else {
 			$pv = Prom_Variations::collect_params( $row, false );
 		}
@@ -1532,19 +1554,13 @@ class Prom_Feed extends Marketplace_Feed {
 	 * Index of the variation the group's main offer was exported as before, if it is still
 	 * there and could still be picked (aligned params, or params equal to the parent's).
 	 *
-	 * @param array<string,string>                        $parent_row   Parent row.
+	 * @param string                                      $vid          Remembered variation id.
 	 * @param array<int, array{0:string,1:array,2:array}> $slot_entries Variation entries.
 	 * @param array<string, array>                        $full_by_vid  Aligned params by variation id.
 	 * @param array<int, array{0:string,1:string}>        $main_params  Parent params.
 	 * @return int|null
 	 */
-	private static function remembered_main_index( array $parent_row, array $slot_entries, array $full_by_vid, array $main_params ) {
-		$vid = Marketplace_Text::clean( $parent_row['Meta: prom_main_variation'] ?? '' );
-
-		if ( '' === $vid ) {
-			return null;
-		}
-
+	private static function remembered_main_index( string $vid, array $slot_entries, array $full_by_vid, array $main_params ) {
 		foreach ( $slot_entries as $i => $entry ) {
 			if ( (string) $entry[0] !== $vid ) {
 				continue;
@@ -1561,25 +1577,23 @@ class Prom_Feed extends Marketplace_Feed {
 	}
 
 	/**
-	 * Store which variation the main offer stands for (WooCommerce source only).
+	 * After the file is published: remember which variation each new main offer stands for.
 	 *
-	 * @param array<string,string> $parent_row Parent row.
-	 * @param string               $vid        Variation id.
+	 * Only now, not while building: a build that is never published must not tie the main
+	 * offer to a variation Prom has not received.
+	 *
+	 * @param array<string|int,mixed> $data Product id => variation id.
 	 * @return void
 	 */
-	private function remember_main_variation( array $parent_row, string $vid ): void {
-		if ( ! array_key_exists( 'Meta: prom_main_variation', $parent_row ) || '' === $vid ) {
+	public function after_publish( array $data ): void {
+		if ( ! function_exists( 'update_post_meta' ) ) {
 			return;
 		}
 
-		if ( Marketplace_Text::clean( $parent_row['Meta: prom_main_variation'] ) === $vid ) {
-			return;
-		}
-
-		$pid = (int) ( $parent_row['ID'] ?? 0 );
-
-		if ( $pid > 0 && function_exists( 'update_post_meta' ) ) {
-			update_post_meta( $pid, Marketplace_WC_Source::PROM_MAIN_VARIATION_META, $vid );
+		foreach ( $data as $pid => $vid ) {
+			if ( (int) $pid > 0 && '' !== (string) $vid ) {
+				update_post_meta( (int) $pid, Marketplace_WC_Source::PROM_MAIN_VARIATION_META, (string) $vid );
+			}
 		}
 	}
 
@@ -1617,12 +1631,11 @@ class Prom_Feed extends Marketplace_Feed {
 
 		if ( $parent_row ) {
 			$hints     = Prom_Variations::infer_size_hints( $parent_row, $children );
-			$axis_list = Prom_Variations::group_variation_axis_list( $parent_row );
+			$axis_list = Prom_Variations::group_variation_axis_list( $parent_row, $children );
 		}
 
 		$slot_entries = array();
 		$full_by_vid  = array();
-		$slot_i       = 0;
 
 		foreach ( $children as $child ) {
 			$vid = Marketplace_Text::clean( $child['ID'] ?? '' );
@@ -1641,7 +1654,16 @@ class Prom_Feed extends Marketplace_Feed {
 				$full = array();
 
 				if ( $axis_list ) {
-					$full = Prom_Variations::params_aligned_for_group( $parent_row, $child, $hints[ $vid ] ?? null, $axis_list, $slot_i, false );
+					$full = Prom_Variations::params_aligned_for_group( $parent_row, $child, $hints[ $vid ] ?? null, $axis_list, false );
+
+					// No own value on one of the group's axes ("any size"): the variation is
+					// not one size or colour, and none is made up for it.
+					if ( count( $full ) < count( $axis_list ) ) {
+						++$res['skipped'];
+						$res['used_ids'][] = $vid;
+						$this->skip( 'variation_axis_unset', $child, $parent_row );
+						continue;
+					}
 				}
 
 				if ( $full ) {
@@ -1655,25 +1677,30 @@ class Prom_Feed extends Marketplace_Feed {
 			}
 
 			$slot_entries[] = array( $vid, $child, $pv );
-			++$slot_i;
 		}
 
 		$try_parent = $parent_row && self::publish_ok( $parent_row, $settings ) && '' !== $gid;
 
-		$main_params = $parent_row ? Prom_Variations::build_parent_prom_params( $parent_row ) : array();
+		// Axis values collapse to one option only to find the variation the main offer
+		// stands for; they are then that variation's own (or all options, see below).
+		$main_params = $parent_row ? Prom_Variations::build_parent_prom_params( $parent_row, $axis_list ) : array();
+
+		// Prom keeps the size it first got under the main offer's id and later only takes
+		// its stock: the main offer stays on that variation. Once that one is gone, the
+		// main offer is out of stock; it never moves to another size. Without axes the
+		// main offer stands for no size, nothing is kept.
+		$remembered = $parent_row && $axis_list ? Marketplace_Text::clean( $parent_row['Meta: prom_main_variation'] ?? '' ) : '';
+		$main_gone  = false;
 
 		// The main Prom offer is a real variation (its size, stock, price and SKU),
 		// which is then not exported again on its own.
 		$main_idx = null;
 
-		if ( $try_parent && $slot_entries ) {
-			// Prom keeps the size it first got under the main offer's id and later only takes
-			// its stock: the main offer stays on the same variation once it was exported.
-			$main_idx = self::remembered_main_index( $parent_row, $slot_entries, $full_by_vid, $main_params );
-
-			if ( null === $main_idx ) {
-				$main_idx = Prom_Variations::pick_main_variation_index( $slot_entries, $main_params );
-			}
+		if ( $try_parent && '' !== $remembered ) {
+			$main_idx  = self::remembered_main_index( $remembered, $slot_entries, $full_by_vid, $main_params );
+			$main_gone = null === $main_idx;
+		} elseif ( $try_parent && $slot_entries ) {
+			$main_idx = Prom_Variations::pick_main_variation_index( $slot_entries, $main_params );
 
 			if ( null === $main_idx ) {
 				$candidates = array();
@@ -1698,14 +1725,17 @@ class Prom_Feed extends Marketplace_Feed {
 					$main_idx = $pool[0];
 				}
 			}
+		}
 
-			if ( null !== $main_idx ) {
-				$main_vid = $slot_entries[ $main_idx ][0];
+		if ( null !== $main_idx ) {
+			$main_vid = $slot_entries[ $main_idx ][0];
 
-				if ( isset( $full_by_vid[ $main_vid ] ) ) {
-					$main_params = Prom_Variations::override_params( $main_params, $full_by_vid[ $main_vid ] );
-				}
+			if ( isset( $full_by_vid[ $main_vid ] ) ) {
+				$main_params = Prom_Variations::override_params( $main_params, $full_by_vid[ $main_vid ] );
 			}
+		} elseif ( $parent_row ) {
+			// Not one variation: no single size or colour is claimed for the main offer.
+			$main_params = Prom_Variations::build_parent_prom_params( $parent_row, array() );
 		}
 
 		// NOTE: variation offers keep their full aligned param sets on purpose.
@@ -1734,7 +1764,13 @@ class Prom_Feed extends Marketplace_Feed {
 		if ( $try_parent ) {
 			$main_child = $main_entry ? $main_entry[1] : null;
 
-			if ( $main_child ) {
+			if ( $main_gone ) {
+				list( $min_p, $min_old ) = self::min_price_from_children( $children );
+
+				$available_main = false;
+				$in_stock_main  = false;
+				$sku_main       = null;
+			} elseif ( $main_child ) {
 				list( $min_p, $min_old ) = self::pick_price( $main_child );
 
 				$available_main = self::row_available( $main_child );
@@ -1780,7 +1816,10 @@ class Prom_Feed extends Marketplace_Feed {
 
 					if ( $main_entry ) {
 						$used[ $main_entry[0] ] = true;
-						$this->remember_main_variation( $parent_row, (string) $main_entry[0] );
+
+						if ( '' === $remembered && $axis_list && array_key_exists( 'Meta: prom_main_variation', $parent_row ) ) {
+							$res['publish_data'][ $gid ] = (string) $main_entry[0];
+						}
 					}
 				} else {
 					$res['skipped'] += $sk;

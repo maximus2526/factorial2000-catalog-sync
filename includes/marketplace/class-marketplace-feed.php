@@ -82,6 +82,17 @@ abstract class Marketplace_Feed {
 	abstract public function process_unit( array $unit, Marketplace_Category_Tree $tree, array $settings ): array;
 
 	/**
+	 * Called once a build is published (its file is what the marketplace reads now).
+	 *
+	 * Gets what the units of the build left under 'publish_data' in their results (merged by
+	 * key, a later unit wins). Nothing to do by default.
+	 *
+	 * @param array<string|int,mixed> $data Data the units left for after publishing.
+	 * @return void
+	 */
+	public function after_publish( array $data ): void {}
+
+	/**
 	 * Everything written before the first offer.
 	 *
 	 * The default is the YML layout of Prom: head, the category list and the opening of <offers>.
@@ -555,7 +566,7 @@ abstract class Marketplace_Feed {
 			return $rules;
 		}
 
-		// Older text form: «бренд: Mil-Tec», «артикул: AR_», «атрибут: Колір = Червоний» …
+		// Older text form: «бренд: Acme», «артикул: SKU_», «атрибут: Колір = Червоний» …
 		$aliases = array(
 			'brand'     => 'brand',
 			'бренд'     => 'brand',
