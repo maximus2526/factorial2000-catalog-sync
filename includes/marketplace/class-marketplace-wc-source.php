@@ -237,6 +237,8 @@ class Marketplace_WC_Source implements Marketplace_Unit_Source {
 			'Short description'         => (string) $product->get_short_description( 'edit' ),
 			'Description'               => (string) $product->get_description( 'edit' ),
 			'In stock?'                 => $product->is_in_stock() ? '1' : '0',
+			// is_in_stock() is also true on backorder: the status tells the two apart.
+			'Stock status'              => (string) $product->get_stock_status(),
 			'Stock'                     => null === $stock ? '' : (string) $stock,
 			'Backorders allowed?'       => 'yes' === $backorders ? '1' : ( 'notify' === $backorders ? 'notify' : '0' ),
 			'Sale price'                => $on_sale ? (string) $product->get_sale_price( 'edit' ) : '',
@@ -373,8 +375,9 @@ class Marketplace_WC_Source implements Marketplace_Unit_Source {
 		}
 
 		$suffix = substr( $name, strlen( $prefix ) );
-		$parts  = preg_split( '/\s*,\s*/u', $suffix );
-		$parts  = is_array( $parts ) ? $parts : array( $suffix );
+		// Keep decimal commas intact (e.g. shoe size "46,5") while splitting list separators.
+		$parts = preg_split( '/\s*(?:(?<!\d),|,(?!\d))\s*/u', $suffix );
+		$parts = is_array( $parts ) ? $parts : array( $suffix );
 
 		$kept = array();
 		foreach ( $parts as $part ) {

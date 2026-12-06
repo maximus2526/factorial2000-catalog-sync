@@ -143,7 +143,7 @@ class Prom_Variations {
 	}
 
 	/**
-	 * Split a value on "|" and ",".
+	 * Split a value on "|" and "," (preserving decimal commas like "46,5").
 	 *
 	 * @param string $value Value.
 	 * @return array<int, string>
@@ -152,7 +152,7 @@ class Prom_Variations {
 		$inner = self::normalize_param_value( $value );
 		$out   = array();
 
-		foreach ( (array) preg_split( '/[|,]/', $inner ) as $part ) {
+		foreach ( (array) preg_split( '/\||(?<!\d),|,(?!\d)/', $inner ) as $part ) {
 			$part = Marketplace_Text::clean( $part );
 
 			if ( '' !== $part ) {
@@ -468,17 +468,21 @@ class Prom_Variations {
 	/**
 	 * Params shown on the main (parent) offer.
 	 *
-	 * @param array<string,string> $row Parent row.
+	 * @param array<string,string>                      $row      Parent row.
+	 * @param array<int, array{0:string,1:string}>|null $collapse Axes whose options collapse to
+	 *                                                            one value (null: every size or
+	 *                                                            colour); the others keep all options.
 	 * @return array<int, array{0:string,1:string}>
 	 */
-	public static function build_parent_prom_params( array $row ): array {
+	public static function build_parent_prom_params( array $row, ?array $collapse = null ): array {
 		$seen   = array();
 		$result = array();
+		$keys   = null === $collapse ? null : array_flip( array_column( $collapse, 0 ) );
 
 		foreach ( self::collect_params( $row, true ) as $pair ) {
 			list( $n, $v ) = $pair;
 
-			$v2  = self::main_display_value( $n, $v );
+			$v2  = null === $keys || isset( $keys[ self::normalized_attr_key( $n ) ] ) ? self::main_display_value( $n, $v ) : $v;
 			$key = self::normalized_attr_key( $n ) . "\x1f" . Marketplace_Text::lower( Marketplace_Text::clean( $v2 ) );
 
 			if ( isset( $seen[ $key ] ) ) {
@@ -556,24 +560,6 @@ class Prom_Variations {
 	}
 
 	/**
-	 * Lower-cased colour of a variation row, or null.
-	 *
-	 * @param array<string,string> $var_row Variation row.
-	 * @return string|null
-	 */
-	public static function extract_color_value( array $var_row ) {
-		foreach ( self::collect_params( $var_row, true ) as $pair ) {
-			$nk = self::normalized_attr_key( $pair[0] );
-
-			if ( in_array( $nk, self::COLOR_KEYS, true ) || self::has( $nk, 'колір' ) || self::has( $nk, 'цвет' ) ) {
-				return Marketplace_Text::lower( Marketplace_Text::clean( $pair[1] ) );
-			}
-		}
-
-		return null;
-	}
-
-	/**
 	 * Keep at most $max params, preferring colour then size.
 	 *
 	 * @param array<int, array{0:string,1:string}> $params Params.
@@ -632,67 +618,38 @@ class Prom_Variations {
 	}
 
 	/**
-	 * Extra multi-valued axes of a parent used to tell identical variations apart.
-	 *
-	 * @param array<string,string> $parent_row Parent row.
-	 * @return array<int, array{0:string,1:array<int,string>}>
-	 */
-	public static function bonus_multi_axes_for_parent( array $parent_row ): array {
-		$cand = array();
-
-		foreach ( self::raw_parent_value_by_normalized( $parent_row ) as $nk => $pair ) {
-			list( $pname, $raw_full ) = $pair;
-
-			if ( '' === $pname || ! self::is_multi_choice_value( $raw_full ) ) {
-				continue;
-			}
-
-			$toks = self::split_param_tokens( $raw_full );
-
-			if ( count( $toks ) < 2 ) {
-				continue;
-			}
-
-			$prio = ( ! ( self::dimension_like_attribute( $pname ) || self::is_size_related_axis( (string) $nk, $pname ) || self::is_color_related_axis( (string) $nk, $pname ) ) ) ? 0 : 1;
-
-			$sorted = Marketplace_Text::sorted_by(
-				$toks,
-				static function ( $t ) {
-					return array( Marketplace_Text::lower( Marketplace_Text::clean( $t ) ) );
-				}
-			);
-
-			$cand[] = array( $prio, Marketplace_Text::clean( $pname ), $sorted );
-		}
-
-		$cand = Marketplace_Text::sorted_by(
-			$cand,
-			static function ( $c ) {
-				return array( $c[0], Marketplace_Text::lower( $c[1] ) );
-			}
-		);
-
-		return array_map(
-			static function ( $c ) {
-				return array( $c[1], $c[2] );
-			},
-			$cand
-		);
-	}
-
-	/**
 	 * Ordered list of up to three axes (normalized key + display name) of a parent.
 	 *
-	 * @param array<string,string> $parent_row Parent row.
+	 * @param array<string,string>                  $parent_row Parent row.
+	 * @param array<int, array<string,string>>|null $children   Variation rows: when given, only
+	 *                                                          attributes they have count as axes.
 	 * @return array<int, array{0:string,1:string}>
 	 */
-	public static function group_variation_axis_list( array $parent_row ): array {
+	public static function group_variation_axis_list( array $parent_row, ?array $children = null ): array {
 		$scored = array();
+		$own    = null;
+
+		// Only attributes the variations are made of: a parent's informational
+		// attribute ("Колір підошви: Білий, Чорний") is no axis, its value per
+		// variation would have to be made up.
+		if ( null !== $children ) {
+			$own = array();
+
+			foreach ( $children as $child ) {
+				foreach ( self::collect_params( $child, true ) as $pair ) {
+					$own[ self::normalized_attr_key( $pair[0] ) ] = true;
+				}
+			}
+		}
 
 		foreach ( self::raw_parent_value_by_normalized( $parent_row ) as $nk => $pair ) {
 			list( $pname, $pval ) = $pair;
 
 			if ( '' === $pname || '' === $pval ) {
+				continue;
+			}
+
+			if ( null !== $own && ! isset( $own[ (string) $nk ] ) ) {
 				continue;
 			}
 
@@ -738,16 +695,19 @@ class Prom_Variations {
 	/**
 	 * Value of one axis for one variation.
 	 *
-	 * @param string                        $nk                     Normalized key.
-	 * @param string                        $pname_raw              Parent display name.
-	 * @param string                        $raw_full               Parent raw value (all options).
-	 * @param string                        $baseline_value         Main offer value (unused, kept for parity).
-	 * @param array<string,string>          $var_row                Variation row.
-	 * @param array{0:string,1:string}|null $size_hint          Inferred size.
-	 * @param int                           $sibling_fallback_index Index among siblings.
+	 * Only values the variation really has: its own attribute, the size from its title,
+	 * or the parent's only option. '' when none of these is known (e.g. an "any size"
+	 * variation): such a variation does not stand for one size, and a guessed one would
+	 * be sold as if it were in stock.
+	 *
+	 * @param string                        $nk        Normalized key.
+	 * @param string                        $pname_raw Parent display name.
+	 * @param string                        $raw_full  Parent raw value (all options).
+	 * @param array<string,string>          $var_row   Variation row.
+	 * @param array{0:string,1:string}|null $size_hint Size from the variation's title.
 	 * @return string
 	 */
-	public static function resolve_variation_axis_value( $nk, $pname_raw, $raw_full, $baseline_value, array $var_row, $size_hint, int $sibling_fallback_index = 0 ): string {
+	public static function resolve_variation_axis_value( $nk, $pname_raw, $raw_full, array $var_row, $size_hint ): string {
 		$tok_list  = self::split_param_tokens( $raw_full );
 		$tok_lower = array();
 
@@ -846,37 +806,23 @@ class Prom_Variations {
 			return $tok_list[0];
 		}
 
-		// Never fall back to the main offer's value: siblings would collapse into duplicates.
-		if ( $tok_list ) {
-			if ( self::is_size_related_axis( $nk, $pname_raw ) ) {
-				$ordered = self::sorted_size_tokens( $tok_list );
-			} else {
-				$ordered = Marketplace_Text::sorted_by(
-					$tok_list,
-					static function ( $t ) {
-						return array( Marketplace_Text::lower( Marketplace_Text::clean( $t ) ) );
-					}
-				);
-			}
-
-			return $ordered[ $sibling_fallback_index % count( $ordered ) ];
-		}
-
 		return '';
 	}
 
 	/**
 	 * Params of a variation on the group's common axes.
 	 *
-	 * @param array<string,string>                 $parent_row             Parent row.
-	 * @param array<string,string>                 $var_row                Variation row.
-	 * @param array{0:string,1:string}|null        $size_hint              Inferred size.
-	 * @param array<int, array{0:string,1:string}> $axis_list      Group axes.
-	 * @param int                                  $sibling_fallback_index Index among siblings.
-	 * @param bool                                 $drop_baseline          Remove values equal to the main offer.
+	 * An axis whose value is not known for the variation is left out (see
+	 * resolve_variation_axis_value()).
+	 *
+	 * @param array<string,string>                 $parent_row    Parent row.
+	 * @param array<string,string>                 $var_row       Variation row.
+	 * @param array{0:string,1:string}|null        $size_hint     Size from the variation's title.
+	 * @param array<int, array{0:string,1:string}> $axis_list     Group axes.
+	 * @param bool                                 $drop_baseline Remove values equal to the main offer.
 	 * @return array<int, array{0:string,1:string}>
 	 */
-	public static function params_aligned_for_group( array $parent_row, array $var_row, $size_hint, array $axis_list, int $sibling_fallback_index = 0, bool $drop_baseline = true ): array {
+	public static function params_aligned_for_group( array $parent_row, array $var_row, $size_hint, array $axis_list, bool $drop_baseline = true ): array {
 		$baseline = array();
 
 		foreach ( self::build_parent_prom_params( $parent_row ) as $pair ) {
@@ -900,7 +846,7 @@ class Prom_Variations {
 
 			list( $pname_raw, $raw_full ) = $raw_entry;
 
-			$val = self::resolve_variation_axis_value( $nk, $pname_raw, $raw_full, $baseline[ $nk ] ?? '', $var_row, $size_hint, $sibling_fallback_index );
+			$val = self::resolve_variation_axis_value( $nk, $pname_raw, $raw_full, $var_row, $size_hint );
 
 			if ( '' === Marketplace_Text::clean( $val ) ) {
 				continue;
@@ -1049,14 +995,13 @@ class Prom_Variations {
 	 *
 	 * @param array<string,string>                 $parent_row Parent row.
 	 * @param array<string,string>                 $var_row    Variation row.
-	 * @param array{0:string,1:string}|null        $size_hint  Inferred size.
-	 * @param array<int, array{0:string,1:string}> $axis_list Group axes.
-	 * @param int                                  $sibling_fallback_index Index among siblings.
+	 * @param array{0:string,1:string}|null        $size_hint  Size from the variation's title.
+	 * @param array<int, array{0:string,1:string}> $axis_list  Group axes.
 	 * @return array<int, array{0:string,1:string}>
 	 */
-	public static function params_pick_for_variation( array $parent_row, array $var_row, $size_hint, array $axis_list, int $sibling_fallback_index = 0 ): array {
+	public static function params_pick_for_variation( array $parent_row, array $var_row, $size_hint, array $axis_list ): array {
 		if ( $axis_list ) {
-			$lined = self::params_aligned_for_group( $parent_row, $var_row, $size_hint, $axis_list, $sibling_fallback_index );
+			$lined = self::params_aligned_for_group( $parent_row, $var_row, $size_hint, $axis_list );
 
 			if ( $lined ) {
 				return $lined;
@@ -1071,7 +1016,10 @@ class Prom_Variations {
 	// ------------------------------------------------------------------
 
 	/**
-	 * Size of every variation of a parent (from the title, else by position within a colour).
+	 * Size of the variations without a size of their own, read from their titles.
+	 *
+	 * Never guessed by position: variation ids say nothing about sizes, and a size given
+	 * to the wrong variation is sold with another size's stock.
 	 *
 	 * @param array<string,string>             $parent_row      Parent row.
 	 * @param array<int, array<string,string>> $children_sorted Variation rows.
@@ -1086,15 +1034,6 @@ class Prom_Variations {
 			return $hints;
 		}
 
-		$by_color = array();
-
-		foreach ( self::sort_rows_by_id( $children_sorted ) as $ch ) {
-			$c = self::extract_color_value( $ch );
-			$k = ( null !== $c && '' !== $c ) ? $c : '__no_color__';
-
-			$by_color[ $k ][] = $ch;
-		}
-
 		$low_map = array();
 		foreach ( $sorted_sizes as $t ) {
 			$low_map[ Marketplace_Text::lower( $t ) ] = $t;
@@ -1102,85 +1041,51 @@ class Prom_Variations {
 
 		$size_key = self::normalized_attr_key( $size_name_orig );
 
-		foreach ( $by_color as $grp ) {
-			$grp_sorted = self::sort_rows_by_id( $grp );
-			$claimed    = array();
-			$unknown    = array();
+		foreach ( $children_sorted as $vr ) {
+			$vid = Marketplace_Text::clean( $vr['ID'] ?? '' );
 
-			foreach ( $grp_sorted as $vr ) {
-				$vid = Marketplace_Text::clean( $vr['ID'] ?? '' );
+			// A size of its own needs no hint.
+			if ( '' === $vid || '' !== self::own_axis_value( $vr, $size_key ) ) {
+				continue;
+			}
 
-				if ( '' === $vid ) {
-					continue;
+			$nm    = Marketplace_Text::clean( $vr['Name'] ?? '' );
+			$canon = null;
+
+			$eu = self::parse_eu_shoe_size_from_title( $nm );
+
+			if ( null !== $eu ) {
+				foreach ( $sorted_sizes as $t ) {
+					$ts = trim( $t );
+
+					if ( $ts === $eu || ltrim( $ts, '0' ) === ltrim( $eu, '0' ) ) {
+						$canon = $t;
+						break;
+					}
 				}
 
-				// A size of its own: no hint needed, but that size is taken.
-				$own = self::own_axis_value( $vr, $size_key );
-
-				if ( '' !== $own ) {
-					$claimed[ Marketplace_Text::lower( $own ) ] = true;
-					continue;
+				if ( null === $canon && isset( $low_map[ Marketplace_Text::lower( $eu ) ] ) ) {
+					$canon = $low_map[ Marketplace_Text::lower( $eu ) ];
 				}
+			}
 
-				$nm    = Marketplace_Text::clean( $vr['Name'] ?? '' );
-				$canon = null;
+			if ( null === $canon ) {
+				$suf = self::parse_clothing_size_suffix_from_title( $nm );
 
-				$eu = self::parse_eu_shoe_size_from_title( $nm );
-
-				if ( null !== $eu ) {
+				if ( null !== $suf ) {
 					foreach ( $sorted_sizes as $t ) {
-						$ts = trim( $t );
+						$tn = str_replace( ' ', '', Marketplace_Text::upper( self::trim_size_token( $t ) ) );
 
-						if ( $ts === $eu || ltrim( $ts, '0' ) === ltrim( $eu, '0' ) ) {
+						if ( $tn === $suf || $tn === Marketplace_Text::upper( $suf ) || Marketplace_Text::lower( $t ) === Marketplace_Text::lower( $suf ) ) {
 							$canon = $t;
 							break;
 						}
 					}
-
-					if ( null === $canon && isset( $low_map[ Marketplace_Text::lower( $eu ) ] ) ) {
-						$canon = $low_map[ Marketplace_Text::lower( $eu ) ];
-					}
-				}
-
-				if ( null === $canon ) {
-					$suf = self::parse_clothing_size_suffix_from_title( $nm );
-
-					if ( null !== $suf ) {
-						foreach ( $sorted_sizes as $t ) {
-							$tn = str_replace( ' ', '', Marketplace_Text::upper( self::trim_size_token( $t ) ) );
-
-							if ( $tn === $suf || $tn === Marketplace_Text::upper( $suf ) || Marketplace_Text::lower( $t ) === Marketplace_Text::lower( $suf ) ) {
-								$canon = $t;
-								break;
-							}
-						}
-					}
-				}
-
-				if ( null === $canon ) {
-					$unknown[] = $vid;
-					continue;
-				}
-
-				$claimed[ Marketplace_Text::lower( $canon ) ] = true;
-				$hints[ $vid ]                                = array( $size_name_orig, $canon );
-			}
-
-			// Guess by position only when it is unambiguous: exactly one free size
-			// per variation without one. Otherwise a wrong size would be published
-			// (and bought); without a hint such a group is left out instead.
-			$free = array();
-
-			foreach ( $sorted_sizes as $t ) {
-				if ( ! isset( $claimed[ Marketplace_Text::lower( $t ) ] ) ) {
-					$free[] = $t;
 				}
 			}
 
-			if ( $unknown && count( $unknown ) === count( $free ) ) {
-				foreach ( $unknown as $i => $vid ) {
-					$hints[ $vid ] = array( $size_name_orig, $free[ $i ] );
-				}
+			if ( null !== $canon ) {
+				$hints[ $vid ] = array( $size_name_orig, $canon );
 			}
 		}
 
@@ -1337,97 +1242,5 @@ class Prom_Variations {
 		sort( $items );
 
 		return implode( "\x1f", $items );
-	}
-
-	/**
-	 * Break up identical param sets inside a group by borrowing a parent axis (in place).
-	 *
-	 * @param array<string,string>|null $parent_row Parent row.
-	 * @param array                     $entries    Entries [vid, row, params] (by reference).
-	 * @return void
-	 */
-	public static function dedupe_variation_param_sets_for_group( $parent_row, array &$entries ): void {
-		if ( null === $parent_row || count( $entries ) < 2 ) {
-			return;
-		}
-
-		$buckets = array();
-
-		foreach ( $entries as $i => $entry ) {
-			$items = array();
-
-			foreach ( $entry[2] as $pair ) {
-				$items[] = Marketplace_Text::lower( trim( $pair[0] ) ) . "\x1e" . Marketplace_Text::lower( trim( $pair[1] ) );
-			}
-
-			$items = array_values( array_unique( $items ) );
-			sort( $items );
-
-			$buckets[ implode( "\x1f", $items ) ][] = $i;
-		}
-
-		$bonuses = self::bonus_multi_axes_for_parent( $parent_row );
-
-		list( $size_name_orig, $size_tokens ) = array( null, array() );
-
-		list( $sn, $stoks ) = self::extract_size_axis_from_parent( self::collect_params( $parent_row, true ) );
-
-		if ( null !== $sn && count( $stoks ) > 1 ) {
-			$size_name_orig = $sn;
-			$size_tokens    = array_values( $stoks );
-		}
-
-		foreach ( $buckets as $indices ) {
-			if ( count( $indices ) <= 1 ) {
-				continue;
-			}
-
-			$used_bonus = array();
-
-			foreach ( array_values( $indices ) as $j => $ti ) {
-				list( $vid, $ch, $pv ) = $entries[ $ti ];
-
-				$pv_list = $pv;
-				$nk_have = array();
-
-				foreach ( $pv_list as $pair ) {
-					$nk_have[ self::normalized_attr_key( $pair[0] ) ] = true;
-				}
-
-				$placed = false;
-				$ord_j  = $j + self::row_id_int( $ch );
-
-				foreach ( $bonuses as $bonus ) {
-					list( $b_pname, $b_toks ) = $bonus;
-
-					$bnk = self::normalized_attr_key( $b_pname );
-
-					if ( isset( $nk_have[ $bnk ] ) ) {
-						continue;
-					}
-
-					$k                  = $used_bonus[ $bnk ] ?? 0;
-					$used_bonus[ $bnk ] = $k + 1;
-					$pick               = $b_toks[ ( $ord_j + $k ) % count( $b_toks ) ];
-					$pv_list[]          = array( $b_pname, $pick );
-					$placed             = true;
-					break;
-				}
-
-				if ( ! $placed && null !== $size_name_orig && count( $size_tokens ) > 1 ) {
-					$snk = self::normalized_attr_key( $size_name_orig );
-
-					if ( ! isset( $nk_have[ $snk ] ) ) {
-						$pick      = $size_tokens[ ( $ord_j + $j ) % count( $size_tokens ) ];
-						$pv_list[] = array( Marketplace_Text::clean( $size_name_orig ), $pick );
-						$placed    = true;
-					}
-				}
-
-				if ( $placed ) {
-					$entries[ $ti ] = array( $vid, $ch, self::cap_dimensions_for_prom( $pv_list, self::MAX_DIMENSIONS ) );
-				}
-			}
-		}
 	}
 }

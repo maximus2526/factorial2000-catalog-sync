@@ -721,7 +721,8 @@ final class F2000CS_Unit_MarketplacePromFeedTest extends F2000CS_Unit_TestCase {
 	}
 
 	/**
-	 * The variation picked for the main offer is remembered on the parent.
+	 * The variation picked for the main offer is handed over with the result and stored
+	 * on the parent only once the file is published.
 	 *
 	 * @return void
 	 */
@@ -744,14 +745,17 @@ final class F2000CS_Unit_MarketplacePromFeedTest extends F2000CS_Unit_TestCase {
 		}
 
 		$this->assertNotSame( '', $main );
-		$this->assertSame( $main, get_post_meta( 100, Marketplace_WC_Source::PROM_MAIN_VARIATION_META, true ), 'The exported main variation is stored' );
+		$this->assertSame( array( '100' => $main ), $res['publish_data'], 'The exported main variation is handed over' );
+		$this->assertSame( array(), F2000CS_Test_State::$post_meta, 'Nothing is stored while building' );
 
-		// Without the column (not the WooCommerce source) nothing is stored.
-		F2000CS_Test_State::$post_meta = array();
+		( new Prom_Feed() )->after_publish( $res['publish_data'] );
+
+		$this->assertSame( $main, get_post_meta( 100, Marketplace_WC_Source::PROM_MAIN_VARIATION_META, true ), 'Stored once published' );
+
+		// Without the column (not the WooCommerce source) nothing is handed over.
 		unset( $unit['parent']['Meta: prom_main_variation'] );
-		$this->process( $unit );
 
-		$this->assertSame( '', get_post_meta( 100, Marketplace_WC_Source::PROM_MAIN_VARIATION_META, true ) );
+		$this->assertSame( array(), $this->process( $unit )['publish_data'] );
 	}
 
 	/**
@@ -834,10 +838,11 @@ final class F2000CS_Unit_MarketplacePromFeedTest extends F2000CS_Unit_TestCase {
 
 		$unit = $this->supplier_group_unit();
 
-		$first = $this->offers_by_id( $this->process( $unit ) );
+		$res   = $this->process( $unit );
+		$first = $this->offers_by_id( $res );
 
 		$this->assertSame( 'L', self::offer_size( $first['100'] ), 'All in stock: main offer is L' );
-		$this->assertSame( '101', get_post_meta( 100, Marketplace_WC_Source::PROM_MAIN_VARIATION_META, true ) );
+		$this->assertSame( array( '100' => '101' ), $res['publish_data'] );
 
 		foreach ( array( 0, 1, 2 ) as $i ) {
 			$unit['children'][ $i ]['In stock?'] = '0';
@@ -901,9 +906,10 @@ final class F2000CS_Unit_MarketplacePromFeedTest extends F2000CS_Unit_TestCase {
 
 		$unit['parent']['Meta: prom_main_variation'] = '';
 
-		$first = $this->offers_by_id( $this->process( $unit ) );
+		$res   = $this->process( $unit );
+		$first = $this->offers_by_id( $res );
 		$size  = self::offer_size( $first['100'] );
-		$vid   = (string) get_post_meta( 100, Marketplace_WC_Source::PROM_MAIN_VARIATION_META, true );
+		$vid   = (string) ( $res['publish_data']['100'] ?? '' );
 
 		$this->assertNotSame( '', $vid, 'Choice stored on the first run' );
 		$this->assertNotSame( '', $size );
@@ -915,12 +921,13 @@ final class F2000CS_Unit_MarketplacePromFeedTest extends F2000CS_Unit_TestCase {
 		$unit['children'][ $at ]['Stock']            = '0';
 		$unit['parent']['Meta: prom_main_variation'] = $vid;
 
-		$second = $this->offers_by_id( $this->process( $unit ) );
+		$res    = $this->process( $unit );
+		$second = $this->offers_by_id( $res );
 
 		$this->assertSame( $size, self::offer_size( $second['100'] ), 'Main offer keeps its size' );
 		$this->assertSame( $first['100']['vendor'], $second['100']['vendor'], 'and its SKU' );
 		$this->assertSame( 'false', $second['100']['available'], 'and reports that size as sold out' );
-		$this->assertSame( $vid, (string) get_post_meta( 100, Marketplace_WC_Source::PROM_MAIN_VARIATION_META, true ) );
+		$this->assertSame( array(), $res['publish_data'], 'Nothing new to remember' );
 
 		foreach ( $second as $id => $offer ) {
 			if ( '100' !== (string) $id ) {
@@ -942,30 +949,38 @@ final class F2000CS_Unit_MarketplacePromFeedTest extends F2000CS_Unit_TestCase {
 	}
 
 	/**
-	 * A remembered variation that is gone (deleted) or unpublished gives way to a new pick, which is stored.
+	 * A remembered variation that is gone (deleted, unpublished, or no longer one size):
+	 * Prom still shows its size under the main offer, so the main offer goes out of stock
+	 * instead of taking another size's stock.
 	 *
 	 * @return void
 	 */
-	public function test_remembered_variation_gone_or_unpublished_falls_back() {
-		foreach ( array( 'deleted' => '999', 'unpublished' => '101' ) as $label => $remembered ) {
-			F2000CS_Test_State::$post_meta = array();
-
+	public function test_remembered_variation_gone_marks_main_out_of_stock() {
+		foreach ( array( 'deleted' => '999', 'unpublished' => '101', 'any size' => '101' ) as $label => $remembered ) {
 			$unit = $this->group_unit( array( 'S' => 'S', 'M' => 'M' ) );
 
 			$unit['parent']['Meta: prom_main_variation'] = $remembered;
 
 			if ( 'unpublished' === $label ) {
 				$unit['children'][0]['Published'] = '0';
+			} elseif ( 'any size' === $label ) {
+				$unit['children'][0]['Attribute 1 value(s)'] = '';
+				$unit['children'][0]['Name']                 = 'Футболка';
 			} else {
 				array_shift( $unit['children'] );
 			}
 
-			$offers = $this->offers_by_id( $this->process( $unit ) );
+			$res    = $this->process( $unit );
+			$offers = $this->offers_by_id( $res );
 
 			$this->assertArrayHasKey( '100', $offers, $label . ': main offer still exported' );
-			$this->assertSame( 'P-100-M', $offers['100']['vendor'], $label );
-			$this->assertSame( '102', get_post_meta( 100, Marketplace_WC_Source::PROM_MAIN_VARIATION_META, true ), $label . ': new choice stored' );
-			$this->assertNotContains( 'P-100-S', array_column( $offers, 'vendor' ), $label . ': nothing exported for S' );
+			$this->assertSame( 'false', $offers['100']['available'], $label . ': and out of stock' );
+			$this->assertSame( 'P-100', $offers['100']['vendor'], $label . ': with no variation\'s SKU' );
+			$this->assertSame( 'S, M', self::offer_size( $offers['100'] ), $label . ': claiming no single size' );
+			$this->assertSame( 'true', $offers['102']['available'], $label . ': M keeps its own offer' );
+			$this->assertSame( 'M', self::offer_size( $offers['102'] ) );
+			$this->assertCount( 2, $offers, $label . ': nothing exported for S' );
+			$this->assertSame( array(), $res['publish_data'], $label . ': the old choice stays' );
 		}
 	}
 
@@ -985,6 +1000,7 @@ final class F2000CS_Unit_MarketplacePromFeedTest extends F2000CS_Unit_TestCase {
 
 		$this->assertSame( 'P-100-M', $offers['100']['vendor'] );
 		$this->assertSame( 'sentinel', get_post_meta( 100, Marketplace_WC_Source::PROM_MAIN_VARIATION_META, true ), 'Not written again' );
+		$this->assertSame( array(), $this->process( $unit )['publish_data'] );
 	}
 
 	/**
@@ -1063,6 +1079,193 @@ final class F2000CS_Unit_MarketplacePromFeedTest extends F2000CS_Unit_TestCase {
 		$this->assertSame( $before['xml'], $after['xml'], 'Same feed as without the column' );
 		$this->assertSame( 'true', $offers['100']['available'], 'S is still for sale' );
 		$this->assertSame( array(), F2000CS_Test_State::$post_meta, 'Nothing stored' );
+	}
+
+	/**
+	 * Review finding: a variation with no size of its own (VT_27410 before its size was
+	 * imported) was given the parent's smallest size and became the main offer: Prom showed
+	 * XS with that variation's stock. Such a variation is left out; no size is made up.
+	 *
+	 * @return void
+	 */
+	public function test_variation_without_own_size_is_left_out_not_given_one() {
+		$unit = $this->group_unit( array( 'XS' => 'XS', 'S' => 'S', 'M' => 'M', 'L' => 'L', 'XL' => 'XL' ) );
+
+		$unit['parent']['Attribute 2 name']     = 'Колір';
+		$unit['parent']['Attribute 2 value(s)'] = 'Чорний';
+		$unit['parent']['Attribute 2 visible']  = '1';
+
+		// 101: black, no size, in stock. 102: black S, sold out. The rest are gone.
+		$unit['children'] = array_slice( $unit['children'], 0, 2 );
+
+		foreach ( $unit['children'] as $i => $child ) {
+			$unit['children'][ $i ]['Attribute 2 name']     = 'Колір';
+			$unit['children'][ $i ]['Attribute 2 value(s)'] = 'Чорний';
+			$unit['children'][ $i ]['Attribute 2 visible']  = '1';
+		}
+
+		$unit['children'][0]['Attribute 1 value(s)'] = '';
+		$unit['children'][0]['Name']                 = 'Футболка - Чорний';
+		$unit['children'][1]['In stock?']            = '0';
+		$unit['children'][1]['Stock']                = '0';
+
+		$res    = $this->process( $unit );
+		$offers = $this->offers_by_id( $res );
+
+		$this->assertSame( array( '100' ), array_map( 'strval', array_keys( $offers ) ), 'Only the main offer' );
+		$this->assertSame( 'P-100-S', $offers['100']['vendor'], 'standing for S' );
+		$this->assertSame( 'S', self::offer_size( $offers['100'] ) );
+		$this->assertSame( 'false', $offers['100']['available'], 'with S stock' );
+		$this->assertStringNotContainsString( '>XS<', $res['xml'], 'No XS is made up' );
+		$this->assertSame( 1, $res['reasons']['variation_axis_unset']['count'] );
+	}
+
+	/**
+	 * Review finding: a made-up size collided with a real sold-out one and the in-stock twin
+	 * won, so the sold-out size was sold with another variation's stock.
+	 *
+	 * @return void
+	 */
+	public function test_sold_out_size_is_not_carried_by_a_variation_without_size() {
+		$unit = $this->group_unit( array( 'XS' => 'XS', 'S' => 'S', 'M' => 'M', 'L' => 'L' ) );
+
+		$unit['parent']['Meta: prom_main_variation'] = '101';
+
+		// 102 (S) sold out; 103 has no size and is in stock.
+		$unit['children'][1]['In stock?']            = '0';
+		$unit['children'][1]['Stock']                = '0';
+		$unit['children'][2]['Attribute 1 value(s)'] = '';
+		$unit['children'][2]['Name']                 = 'Футболка';
+
+		$offers = $this->offers_by_id( $this->process( $unit ) );
+
+		$this->assertSame( 'false', $offers['102']['available'], 'S is sold out' );
+		$this->assertSame( 'P-100-S', $offers['102']['vendor'], 'and carried by S itself' );
+		$this->assertArrayNotHasKey( '103', $offers );
+		$this->assertNotContains( 'P-100-M', array_column( $offers, 'vendor' ) );
+
+		foreach ( $offers as $offer ) {
+			$this->assertSame( $offer['vendor'], 'P-100-' . self::offer_size( $offer ), 'Every offer shows its own size' );
+		}
+	}
+
+	/**
+	 * Review finding: an informational parent attribute ("Колір підошви: Білий, Чорний")
+	 * became an axis and each variation got a made-up value of it.
+	 *
+	 * @return void
+	 */
+	public function test_parent_attribute_not_used_by_variations_is_no_axis() {
+		$unit = $this->group_unit( array( 'S' => 'S', 'M' => 'M', 'L' => 'L' ) );
+
+		$unit['parent']['Attribute 2 name']     = 'Колір підошви';
+		$unit['parent']['Attribute 2 value(s)'] = 'Білий, Чорний';
+		$unit['parent']['Attribute 2 visible']  = '1';
+
+		$offers = $this->offers_by_id( $this->process( $unit ) );
+
+		$this->assertCount( 3, $offers );
+		$this->assertSame( 'Білий, Чорний', $offers['100']['params']['Колір підошви'], 'The main offer lists both, choosing none' );
+
+		foreach ( $offers as $id => $offer ) {
+			$this->assertSame( $offer['vendor'], 'P-100-' . self::offer_size( $offer ) );
+
+			if ( '100' !== (string) $id ) {
+				$this->assertArrayNotHasKey( 'Колір підошви', $offer['params'], 'Not made up per variation' );
+			}
+		}
+	}
+
+	/**
+	 * Review finding: WooCommerce's is_in_stock() is true on backorder. The stock status
+	 * decides: on backorder the item can be ordered but is not in stock.
+	 *
+	 * @return void
+	 */
+	public function test_backorder_is_not_in_stock() {
+		$row = $this->simple_row(
+			array(
+				'In stock?'           => '1',
+				'Stock status'        => 'onbackorder',
+				'Stock'               => '0',
+				'Backorders allowed?' => '1',
+			)
+		);
+
+		$this->assertFalse( Prom_Feed::row_in_stock( $row ) );
+		$this->assertTrue( Prom_Feed::row_available( $row ), 'Still for order' );
+		$this->assertTrue( Prom_Feed::row_in_stock( array( 'Stock status' => 'instock' ) ) );
+		$this->assertFalse( Prom_Feed::row_in_stock( array( 'Stock status' => 'outofstock', 'In stock?' => '1' ) ) );
+
+		$this->settings['ready_for_shipment'] = '1';
+
+		$res = $this->process( array( 'kind' => 'simple', 'row' => $row ) );
+
+		$this->assertStringContainsString( 'available="true"', $res['xml'] );
+		$this->assertStringNotContainsString( 'in_stock=', $res['xml'], 'Not ready for shipment' );
+	}
+
+	/**
+	 * Review finding: the main offer's choice was stored while building, so a build that is
+	 * never published tied it to a variation Prom had not received.
+	 *
+	 * @return void
+	 */
+	public function test_main_variation_stored_only_when_published() {
+		$this->enable_pro();
+		F2000CS_Test_State::$post_meta = array();
+
+		$group = $this->group_unit( array( 'S' => 'S', 'M' => 'M' ) );
+
+		$group['parent']['Meta: prom_main_variation'] = '';
+
+		$simple = function ( int $count ): array {
+			$units = array();
+
+			for ( $i = 1; $i <= $count; $i++ ) {
+				$units[] = array(
+					'kind' => 'simple',
+					'row'  => $this->simple_row(
+						array(
+							'ID'  => (string) $i,
+							'SKU' => 'S' . $i,
+						)
+					),
+				);
+			}
+
+			return $units;
+		};
+
+		$this->assertSame( 'done', Marketplace_Job::run( 'prom', 30, new F2000CS_Fake_Unit_Source( array( 'simple' => $simple( 20 ) ) ) )['status'] );
+
+		$bad = Marketplace_Job::run(
+			'prom',
+			30,
+			new F2000CS_Fake_Unit_Source(
+				array(
+					'simple'   => $simple( 1 ),
+					'variable' => array( $group ),
+				)
+			)
+		);
+
+		$this->assertSame( 'error', $bad['status'], 'Collapsed build is not published' );
+		$this->assertSame( '', get_post_meta( 100, Marketplace_WC_Source::PROM_MAIN_VARIATION_META, true ), 'so nothing is stored' );
+
+		$ok = Marketplace_Job::run(
+			'prom',
+			30,
+			new F2000CS_Fake_Unit_Source(
+				array(
+					'simple'   => $simple( 20 ),
+					'variable' => array( $group ),
+				)
+			)
+		);
+
+		$this->assertSame( 'done', $ok['status'] );
+		$this->assertSame( '101', get_post_meta( 100, Marketplace_WC_Source::PROM_MAIN_VARIATION_META, true ), 'Stored once published' );
 	}
 
 	/**
@@ -1859,20 +2062,25 @@ final class F2000CS_Unit_MarketplacePromFeedTest extends F2000CS_Unit_TestCase {
 	}
 
 	/**
-	 * A variation without a size gets the one size nobody else has.
+	 * A variation without a size is not given the one size nobody else has: ids say
+	 * nothing about sizes. Its title still does.
 	 *
 	 * @return void
 	 */
-	public function test_size_hint_fills_the_single_free_size() {
+	public function test_size_hint_never_guessed_by_position() {
 		$unit = $this->group_unit( array( 'S' => 'S', 'M' => 'M', 'L' => 'L' ) );
 
 		// The middle variation is "any size" and its title says nothing.
 		$unit['children'][1]['Attribute 1 value(s)'] = '';
 		$unit['children'][1]['Name']                 = 'Футболка';
 
+		$this->assertSame( array(), Prom_Variations::infer_size_hints( $unit['parent'], $unit['children'] ) );
+
+		$unit['children'][1]['Name'] = 'Футболка - M';
+
 		$hints = Prom_Variations::infer_size_hints( $unit['parent'], $unit['children'] );
 
-		$this->assertSame( 'M', $hints['102'][1] );
+		$this->assertSame( 'M', $hints['102'][1], 'From the title' );
 		$this->assertArrayNotHasKey( '101', $hints, 'Own sizes need no hint' );
 	}
 
@@ -2255,5 +2463,18 @@ final class F2000CS_Unit_MarketplacePromFeedTest extends F2000CS_Unit_TestCase {
 		$this->assertStringNotContainsString( '</a>', $out );
 		$this->assertStringContainsString( 'Дивіться інші моделі та FAQ.', $out );
 		$this->assertStringContainsString( '<img src="https://shop.example/size.jpg" alt="Сітка" />', $out );
+	}
+
+	/**
+	 * Decimal commas inside numeric values (e.g. shoe size "46,5") are not split into two tokens.
+	 *
+	 * @return void
+	 */
+	public function test_split_param_tokens_preserves_decimal_comma() {
+		$this->assertSame( array( '46,5' ), \F2000CS\Prom_Variations::split_param_tokens( '46,5' ) );
+		$this->assertFalse( \F2000CS\Prom_Variations::is_multi_choice_value( '46,5' ) );
+		$this->assertSame( array( '39,5', '46,5' ), \F2000CS\Prom_Variations::split_param_tokens( '39,5, 46,5' ) );
+		$this->assertSame( array( 'S', 'M', 'L' ), \F2000CS\Prom_Variations::split_param_tokens( 'S,M,L' ) );
+		$this->assertSame( array( '42', '43' ), \F2000CS\Prom_Variations::split_param_tokens( '42|43' ) );
 	}
 }

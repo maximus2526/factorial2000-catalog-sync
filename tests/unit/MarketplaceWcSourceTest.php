@@ -155,6 +155,9 @@ final class F2000CS_Fake_Product {
 	public function is_in_stock() {
 		return $this->f['in_stock'];
 	}
+	public function get_stock_status() {
+		return $this->f['stock_status'] ?? ( $this->f['in_stock'] ? 'instock' : 'outofstock' );
+	}
 	public function managing_stock() {
 		return $this->f['managing'];
 	}
@@ -484,5 +487,41 @@ final class F2000CS_Unit_MarketplaceWcSourceTest extends F2000CS_Unit_TestCase {
 
 		$this->assertSame( 'RAW', $name, 'The translator getter filter is detached while the raw name is read' );
 		$this->assertTrue( $restored, 'The translator callback is attached again after the read' );
+	}
+
+	/**
+	 * Decimal shoe size ("46,5") in a variation name suffix is stripped as one value, not split on the comma.
+	 *
+	 * @return void
+	 */
+	public function test_variation_name_strips_decimal_comma_size() {
+		$parent    = new F2000CS_Fake_Product(
+			array(
+				'id'         => 30,
+				'type'       => 'variable',
+				'name'       => 'Черевики',
+				'attributes' => array(
+					new F2000CS_Fake_Attribute( 'Колір', array( 'Олива' ) ),
+					new F2000CS_Fake_Attribute( 'Розмір взуття', array( '46,5' ) ),
+				),
+			)
+		);
+		$variation = new F2000CS_Fake_Product(
+			array(
+				'id'         => 31,
+				'type'       => 'variation',
+				'name'       => 'Черевики - Олива, 46,5',
+				'attributes' => array(
+					sanitize_title( 'Колір' )         => 'Олива',
+					sanitize_title( 'Розмір взуття' ) => '46,5',
+				),
+			)
+		);
+
+		$source     = new Marketplace_WC_Source( array() );
+		$parent_row = $source->row( $parent );
+		$row        = $source->row( $variation, $parent, $parent_row );
+
+		$this->assertSame( 'Черевики - Олива', $row['Name'] );
 	}
 }
