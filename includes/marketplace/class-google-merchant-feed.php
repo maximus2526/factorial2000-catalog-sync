@@ -445,16 +445,16 @@ class Google_Merchant_Feed extends Marketplace_Feed {
 
 		if ( $parent_row ) {
 			$hints     = Prom_Variations::infer_size_hints( $parent_row, $children );
-			$axis_list = Prom_Variations::group_variation_axis_list( $parent_row );
+			$axis_list = Prom_Variations::group_variation_axis_list( $parent_row, $children );
 		}
 
-		foreach ( array_values( $children ) as $i => $child ) {
+		foreach ( $children as $child ) {
 			$vid    = Marketplace_Text::clean( $child['ID'] ?? '' );
 			$params = array();
 
 			if ( $parent_row ) {
 				if ( $axis_list ) {
-					$params = Prom_Variations::params_aligned_for_group( $parent_row, $child, $hints[ $vid ] ?? null, $axis_list, $i, false );
+					$params = Prom_Variations::params_aligned_for_group( $parent_row, $child, $hints[ $vid ] ?? null, $axis_list, false );
 				}
 
 				if ( ! $params ) {

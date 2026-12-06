@@ -173,8 +173,9 @@ final class F2000CS_Unit_PromVariationSetsTest extends F2000CS_Unit_TestCase {
 	}
 
 	/**
-	 * Colour-only variations (live catalog shape): every offer must still
-	 * carry both characteristics.
+	 * Colour-only variations under a parent that also lists sizes (live VT shape before the
+	 * sizes were imported): two black ones are two sizes nobody knows. None is made up, and
+	 * none of them is offered as a definite size; the main offer goes out of stock.
 	 *
 	 * @return void
 	 */
@@ -192,9 +193,23 @@ final class F2000CS_Unit_PromVariationSetsTest extends F2000CS_Unit_TestCase {
 
 		$sets = $this->variation_param_sets( $res['xml'], '42963' );
 
-		$this->assertCount( 3, $sets, 'Main offer reuses one variation' );
-		$this->assert_uniform_sets( $sets );
-		$this->assertSame( array( 'Колір', 'Міжнародний розмір' ), $sets[0] );
+		$this->assertCount( 0, $sets, 'No variation can be told apart from its twin' );
+		$this->assertSame( 4, $res['reasons']['variations_untold']['count'] );
+		$this->assertStringContainsString( '<offer id="42963" available="false"', $res['xml'], 'Main offer is out of stock' );
+		$this->assertStringContainsString( '<param name="Міжнародний розмір">S, M</param>', $res['xml'], 'claiming no single size' );
+
+		// One variation per colour: the colour tells them apart, each keeps its own stock.
+		$res  = $this->process_group(
+			array(
+				$this->variation_row( '42971', 'Чорний' ),
+				$this->variation_row( '42975', 'Койот' ),
+			)
+		);
+		$sets = $this->variation_param_sets( $res['xml'], '42963' );
+
+		$this->assertCount( 1, $sets );
+		$this->assertSame( array( 'Колір' ), $sets[0], 'No size is made up' );
+		$this->assertStringContainsString( '<offer id="42963" available="true"', $res['xml'] );
 	}
 
 	/**
@@ -223,7 +238,8 @@ final class F2000CS_Unit_PromVariationSetsTest extends F2000CS_Unit_TestCase {
 	}
 
 	/**
-	 * Single-colour group keeps working: uniform sets, no skipped group.
+	 * Single-colour group whose two variations differ only in a size they do not carry:
+	 * neither is sold as a definite size.
 	 *
 	 * @return void
 	 */
@@ -239,7 +255,8 @@ final class F2000CS_Unit_PromVariationSetsTest extends F2000CS_Unit_TestCase {
 
 		$sets = $this->variation_param_sets( $res['xml'], '42963' );
 
-		$this->assertCount( 1, $sets, 'Main offer reuses one variation' );
-		$this->assert_uniform_sets( $sets );
+		$this->assertCount( 0, $sets, 'Both are black with no size' );
+		$this->assertSame( 2, $res['reasons']['variations_untold']['count'] );
+		$this->assertStringContainsString( '<offer id="42963" available="false"', $res['xml'] );
 	}
 }

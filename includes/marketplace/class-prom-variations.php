@@ -618,20 +618,47 @@ class Prom_Variations {
 	}
 
 	/**
+	 * Whether the parent lists several sizes or colours its variations are not told apart by
+	 * (no variation carries them, or the group has more than MAX_DIMENSIONS): variations
+	 * that look identical may then be different sizes.
+	 *
+	 * @param array<string,string>                 $parent_row Parent row.
+	 * @param array<int, array{0:string,1:string}> $axis_list  Group axes.
+	 * @return bool
+	 */
+	public static function has_dimension_outside_axes( array $parent_row, array $axis_list ): bool {
+		$axes = array_flip( array_column( $axis_list, 0 ) );
+
+		foreach ( self::raw_parent_value_by_normalized( $parent_row ) as $nk => $pair ) {
+			if ( isset( $axes[ $nk ] ) || ! self::is_multi_choice_value( $pair[1] ) ) {
+				continue;
+			}
+
+			if ( self::dimension_like_attribute( $pair[0] ) || self::is_size_related_axis( (string) $nk, $pair[0] ) ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/**
 	 * Ordered list of up to three axes (normalized key + display name) of a parent.
 	 *
 	 * @param array<string,string>                  $parent_row Parent row.
-	 * @param array<int, array<string,string>>|null $children   Variation rows: when given, only
-	 *                                                          attributes they have count as axes.
+	 * @param array<int, array<string,string>>|null $children   Variation rows: when given, an
+	 *                                                          attribute with several options is
+	 *                                                          an axis only if they have it.
 	 * @return array<int, array{0:string,1:string}>
 	 */
 	public static function group_variation_axis_list( array $parent_row, ?array $children = null ): array {
 		$scored = array();
 		$own    = null;
 
-		// Only attributes the variations are made of: a parent's informational
-		// attribute ("Колір підошви: Білий, Чорний") is no axis, its value per
-		// variation would have to be made up.
+		// Of the attributes with several options, only those the variations are made
+		// of: for a parent's informational one ("Колір підошви: Білий, Чорний") the
+		// value per variation would have to be made up. A single option is every
+		// variation's value anyway.
 		if ( null !== $children ) {
 			$own = array();
 
@@ -649,7 +676,7 @@ class Prom_Variations {
 				continue;
 			}
 
-			if ( null !== $own && ! isset( $own[ (string) $nk ] ) ) {
+			if ( null !== $own && ! isset( $own[ (string) $nk ] ) && self::is_multi_choice_value( $pval ) ) {
 				continue;
 			}
 

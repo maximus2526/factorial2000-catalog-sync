@@ -1161,11 +1161,18 @@ final class F2000CS_Unit_MarketplacePromFeedTest extends F2000CS_Unit_TestCase {
 		$unit['parent']['Attribute 2 name']     = 'Колір підошви';
 		$unit['parent']['Attribute 2 value(s)'] = 'Білий, Чорний';
 		$unit['parent']['Attribute 2 visible']  = '1';
+		$unit['parent']['Attribute 3 name']     = 'Колір';
+		$unit['parent']['Attribute 3 value(s)'] = 'Оливковий';
+		$unit['parent']['Attribute 3 visible']  = '1';
 
 		$offers = $this->offers_by_id( $this->process( $unit ) );
 
 		$this->assertCount( 3, $offers );
 		$this->assertSame( 'Білий, Чорний', $offers['100']['params']['Колір підошви'], 'The main offer lists both, choosing none' );
+
+		foreach ( $offers as $offer ) {
+			$this->assertSame( 'Оливковий', $offer['params']['Колір'] ?? '', 'A single option is every variation\'s own' );
+		}
 
 		foreach ( $offers as $id => $offer ) {
 			$this->assertSame( $offer['vendor'], 'P-100-' . self::offer_size( $offer ) );
@@ -1174,6 +1181,60 @@ final class F2000CS_Unit_MarketplacePromFeedTest extends F2000CS_Unit_TestCase {
 				$this->assertArrayNotHasKey( 'Колір підошви', $offer['params'], 'Not made up per variation' );
 			}
 		}
+	}
+
+	/**
+	 * Rechovyk group 142399: the parent lists sizes, its variations carry only a colour.
+	 * The remembered main (wolf grey, sold out) has wolf grey twins in stock, which are
+	 * other sizes nobody knows: the main offer must not take their stock, and they are
+	 * not offered as any size.
+	 *
+	 * @return void
+	 */
+	public function test_main_offer_never_takes_the_stock_of_a_twin_of_unknown_size() {
+		$unit = $this->group_unit( array( 'g1' => 'S', 'g2' => 'M', 'k1' => 'L' ) );
+
+		$unit['parent']['Attribute 1 value(s)'] = 'S, M, L, XL';
+		$unit['parent']['Attribute 2 name']     = 'Колір';
+		$unit['parent']['Attribute 2 value(s)'] = 'Вовчий сірий, Койот';
+		$unit['parent']['Attribute 2 visible']  = '1';
+
+		$unit['parent']['Meta: prom_main_variation'] = '101';
+
+		foreach ( array( 'Вовчий сірий', 'Вовчий сірий', 'Койот' ) as $i => $color ) {
+			unset( $unit['children'][ $i ]['Attribute 1 name'], $unit['children'][ $i ]['Attribute 1 value(s)'], $unit['children'][ $i ]['Attribute 1 visible'] );
+
+			$unit['children'][ $i ]['Attribute 2 name']     = 'Колір';
+			$unit['children'][ $i ]['Attribute 2 value(s)'] = $color;
+			$unit['children'][ $i ]['Attribute 2 visible']  = '1';
+			$unit['children'][ $i ]['Name']                 = 'Футболка - ' . $color;
+		}
+
+		$unit['children'][0]['In stock?'] = '0';
+		$unit['children'][0]['Stock']     = '0';
+
+		$res    = $this->process( $unit );
+		$offers = $this->offers_by_id( $res );
+
+		$this->assertSame( 'false', $offers['100']['available'], 'Main offer out of stock, not carried by its twin' );
+		$this->assertSame( 'P-100', $offers['100']['vendor'] );
+		$this->assertArrayNotHasKey( '102', $offers, 'The twin is no definite size' );
+		$this->assertSame( 'true', $offers['103']['available'], 'The only coyote one is told apart by its colour' );
+		$this->assertSame( 2, $res['reasons']['variations_untold']['count'] );
+
+		// Same group once the sizes are on the variations: the twin is a size of its own.
+		foreach ( array( 'S', 'M', 'L' ) as $i => $size ) {
+			$unit['children'][ $i ]['Attribute 1 name']     = 'Розмір';
+			$unit['children'][ $i ]['Attribute 1 value(s)'] = $size;
+			$unit['children'][ $i ]['Attribute 1 visible']  = '1';
+		}
+
+		$offers = $this->offers_by_id( $this->process( $unit ) );
+
+		$this->assertSame( 'P-100-g1', $offers['100']['vendor'] );
+		$this->assertSame( 'false', $offers['100']['available'], 'S is sold out' );
+		$this->assertSame( 'true', $offers['102']['available'], 'M keeps its own stock' );
+		$this->assertSame( 'M', self::offer_size( $offers['102'] ) );
 	}
 
 	/**

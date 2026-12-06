@@ -1404,6 +1404,7 @@ class Prom_Feed extends Marketplace_Feed {
 		return parent::skip_reason_labels() + array(
 			'duplicate_variations' => __( 'різновиди з однаковими характеристиками', 'factorial2000-catalog-sync' ),
 			'variation_axis_unset' => __( 'різновид без власного розміру чи кольору («будь-який»)', 'factorial2000-catalog-sync' ),
+			'variations_untold'    => __( 'різновиди, що відрізняються лише розміром чи кольором, якого немає в їхніх атрибутах', 'factorial2000-catalog-sync' ),
 		);
 	}
 
@@ -1548,6 +1549,55 @@ class Prom_Feed extends Marketplace_Feed {
 		}
 
 		return $kept;
+	}
+
+	/**
+	 * Leave out the variations that cannot be told apart.
+	 *
+	 * When the parent lists sizes (or colours) its variations do not carry, variations
+	 * that look identical are different sizes nobody knows. None of them is offered as a
+	 * definite size; nor is the main offer when its variation is one of them.
+	 *
+	 * @param array<string,string>                       $parent_row  Parent row.
+	 * @param array<int,array{0:string,1:string}>        $main_params Main offer params.
+	 * @param array<int,array{0:string,1:array,2:array}> $entries     Entries [vid, row, params].
+	 * @param array|null                                 $main_entry  Main variation entry, if any.
+	 * @param array<string,mixed>                        $res         Unit result (by reference).
+	 * @return array{0:array<int,array{0:string,1:array,2:array}>,1:bool} Entries left, and
+	 *                                                                    whether the main one is untold.
+	 */
+	private function without_untold_variations( $parent_row, array $main_params, array $entries, $main_entry, array &$res ): array {
+		$count = array();
+		$sigs  = array();
+
+		foreach ( array_merge( $main_entry ? array( $main_entry ) : array(), $entries ) as $entry ) {
+			$sig               = Prom_Variations::effective_param_signature( $main_params, $entry[2] );
+			$sigs[ $entry[0] ] = $sig;
+			$count[ $sig ]     = ( $count[ $sig ] ?? 0 ) + 1;
+		}
+
+		$kept = array();
+
+		foreach ( $entries as $entry ) {
+			if ( $count[ $sigs[ $entry[0] ] ] < 2 ) {
+				$kept[] = $entry;
+				continue;
+			}
+
+			$res['used_ids'][] = $entry[0];
+			++$res['skipped'];
+			$this->skip( 'variations_untold', $entry[1], $parent_row );
+		}
+
+		$main_untold = $main_entry && $count[ $sigs[ $main_entry[0] ] ] > 1;
+
+		if ( $main_untold ) {
+			$res['used_ids'][] = $main_entry[0];
+			++$res['skipped'];
+			$this->skip( 'variations_untold', $main_entry[1], $parent_row );
+		}
+
+		return array( $kept, $main_untold );
 	}
 
 	/**
@@ -1748,6 +1798,19 @@ class Prom_Feed extends Marketplace_Feed {
 			$main_entry = $slot_entries[ $main_idx ];
 			array_splice( $slot_entries, $main_idx, 1 );
 		}
+
+		if ( $parent_row && $axis_list && Prom_Variations::has_dimension_outside_axes( $parent_row, $axis_list ) ) {
+			list( $slot_entries, $main_untold ) = $this->without_untold_variations( $parent_row, $main_params, $slot_entries, $main_entry, $res );
+
+			if ( $main_untold ) {
+				$main_entry = null;
+			}
+		}
+
+		// The main offer stands for one variation of a group with axes; with none left
+		// (gone, untold, or no variation has all axes) it is out of stock, not the
+		// stock of whichever variation of whatever size.
+		$main_gone = $main_gone || ( $axis_list && null === $main_entry );
 
 		// Prom rejects a group whose members share the same characteristics. Only the
 		// duplicate is left out (the one in stock is kept); the product and its other
