@@ -25,6 +25,11 @@ class Marketplace_WC_Source implements Marketplace_Unit_Source {
 	const PROM_CATEGORY_META = '_f2000cs_prom_category_id';
 
 	/**
+	 * Variation the Prom main offer of a variable product stands for (set by the feed).
+	 */
+	const PROM_MAIN_VARIATION_META = '_f2000cs_prom_main_variation';
+
+	/**
 	 * Row column carrying that meta to the feed.
 	 */
 	const PROM_CATEGORY_COLUMN = 'Meta: prom_category_id';
@@ -223,35 +228,37 @@ class Marketplace_WC_Source implements Marketplace_Unit_Source {
 		$name       = $is_variation ? $this->variation_name( $product, $parent_product, $attributes ) : self::raw_product_name( $product );
 
 		$row = array(
-			'ID'                      => (string) $product->get_id(),
-			'Type'                    => (string) $product->get_type(),
-			'SKU'                     => (string) $product->get_sku(),
-			'GTIN, UPC, EAN, or ISBN' => $this->gtin( $product ),
-			'Name'                    => $name,
-			'Published'               => $published ? '1' : '0',
-			'Short description'       => (string) $product->get_short_description( 'edit' ),
-			'Description'             => (string) $product->get_description( 'edit' ),
-			'In stock?'               => $product->is_in_stock() ? '1' : '0',
-			'Stock'                   => null === $stock ? '' : (string) $stock,
-			'Backorders allowed?'     => 'yes' === $backorders ? '1' : ( 'notify' === $backorders ? 'notify' : '0' ),
-			'Sale price'              => $on_sale ? (string) $product->get_sale_price( 'edit' ) : '',
-			'Regular price'           => (string) $product->get_regular_price( 'edit' ),
-			'Categories'              => $is_variation ? '' : $this->categories( $product ),
-			'Images'                  => $this->images( $product ),
-			'Parent'                  => $is_variation ? $this->parent_ref( $parent_product ) : '',
-			'Brands'                  => $is_variation ? '' : $this->brands( $product ),
-			'Meta: mpn'               => $this->mpn( $product, $is_variation ? $parent_product : null ),
+			'ID'                        => (string) $product->get_id(),
+			'Type'                      => (string) $product->get_type(),
+			'SKU'                       => (string) $product->get_sku(),
+			'GTIN, UPC, EAN, or ISBN'   => $this->gtin( $product ),
+			'Name'                      => $name,
+			'Published'                 => $published ? '1' : '0',
+			'Short description'         => (string) $product->get_short_description( 'edit' ),
+			'Description'               => (string) $product->get_description( 'edit' ),
+			'In stock?'                 => $product->is_in_stock() ? '1' : '0',
+			'Stock'                     => null === $stock ? '' : (string) $stock,
+			'Backorders allowed?'       => 'yes' === $backorders ? '1' : ( 'notify' === $backorders ? 'notify' : '0' ),
+			'Sale price'                => $on_sale ? (string) $product->get_sale_price( 'edit' ) : '',
+			'Regular price'             => (string) $product->get_regular_price( 'edit' ),
+			'Categories'                => $is_variation ? '' : $this->categories( $product ),
+			'Images'                    => $this->images( $product ),
+			'Parent'                    => $is_variation ? $this->parent_ref( $parent_product ) : '',
+			'Brands'                    => $is_variation ? '' : $this->brands( $product ),
+			'Meta: mpn'                 => $this->mpn( $product, $is_variation ? $parent_product : null ),
 			// Package data in kg / cm whatever the store units are (a variation inherits its parent's).
-			'Weight (kg)'             => $this->measure( $product, 'weight' ),
-			'Length (cm)'             => $this->measure( $product, 'length' ),
-			'Width (cm)'              => $this->measure( $product, 'width' ),
-			'Height (cm)'             => $this->measure( $product, 'height' ),
-			'Permalink'               => (string) $product->get_permalink(),
-			'Tags'                    => $is_variation ? '' : $this->tags( $product ),
+			'Weight (kg)'               => $this->measure( $product, 'weight' ),
+			'Length (cm)'               => $this->measure( $product, 'length' ),
+			'Width (cm)'                => $this->measure( $product, 'width' ),
+			'Height (cm)'               => $this->measure( $product, 'height' ),
+			'Permalink'                 => (string) $product->get_permalink(),
+			'Tags'                      => $is_variation ? '' : $this->tags( $product ),
 			// Translator's per-language Prom keywords, still language-tagged; kept on the product only.
-			'Meta: prom_keywords'     => $is_variation ? '' : (string) $product->get_meta( '_f2000tr_prom_keywords', true ),
+			'Meta: prom_keywords'       => $is_variation ? '' : (string) $product->get_meta( '_f2000tr_prom_keywords', true ),
 			// Prom title (per language), on the product only: variations use their parent's.
-			'Meta: prom_title'        => $is_variation ? '' : (string) $product->get_meta( '_f2000tr_prom_title', true ),
+			'Meta: prom_title'          => $is_variation ? '' : (string) $product->get_meta( '_f2000tr_prom_title', true ),
+			// Variation the Prom main offer stands for; kept so its size never changes on Prom.
+			'Meta: prom_main_variation' => $is_variation ? '' : (string) $product->get_meta( self::PROM_MAIN_VARIATION_META, true ),
 		);
 
 		// Set on the product, not on variations: the feed falls back to the parent row.

@@ -556,6 +556,20 @@ class Prom_Feed extends Marketplace_Feed {
 		// (other bracketed text such as "[XL]" is product text and stays).
 		$raw = strip_shortcodes( (string) preg_replace( '/<!--.*?-->/su', '', $raw ) );
 
+		if ( function_exists( 'apply_filters' ) ) {
+			/**
+			 * Filter raw description HTML before links are unwrapped and whitespace is normalized.
+			 *
+			 * @param string $raw Description HTML.
+			 */
+			$raw = (string) apply_filters( 'f2000cs_prom_description_html', $raw );
+		}
+
+		// Prom.ua rules forbid external store links in descriptions, and relative
+		// hrefs become broken 404s on the marketplace: unwrap <a> tags keeping anchor text.
+		$raw = (string) preg_replace( '/<a\b[^>]*>(.*?)<\/a>/isu', '$1', $raw );
+		$raw = (string) preg_replace( '/<\/?a\b[^>]*>/iu', '', $raw );
+
 		// A classic description is plain text with line breaks: keep them as paragraphs.
 		if ( ! preg_match( '/<(?:p|br|div|ul|ol|li|h[1-6]|table)\b/i', $raw ) ) {
 			$raw = wpautop( $raw );
@@ -1515,6 +1529,61 @@ class Prom_Feed extends Marketplace_Feed {
 	}
 
 	/**
+	 * Index of the variation the group's main offer was exported as before, if it is still
+	 * there and could still be picked (aligned params, or params equal to the parent's).
+	 *
+	 * @param array<string,string>                        $parent_row   Parent row.
+	 * @param array<int, array{0:string,1:array,2:array}> $slot_entries Variation entries.
+	 * @param array<string, array>                        $full_by_vid  Aligned params by variation id.
+	 * @param array<int, array{0:string,1:string}>        $main_params  Parent params.
+	 * @return int|null
+	 */
+	private static function remembered_main_index( array $parent_row, array $slot_entries, array $full_by_vid, array $main_params ) {
+		$vid = Marketplace_Text::clean( $parent_row['Meta: prom_main_variation'] ?? '' );
+
+		if ( '' === $vid ) {
+			return null;
+		}
+
+		foreach ( $slot_entries as $i => $entry ) {
+			if ( (string) $entry[0] !== $vid ) {
+				continue;
+			}
+
+			if ( isset( $full_by_vid[ $vid ] ) || 0 === Prom_Variations::pick_main_variation_index( array( $entry ), $main_params ) ) {
+				return $i;
+			}
+
+			return null;
+		}
+
+		return null;
+	}
+
+	/**
+	 * Store which variation the main offer stands for (WooCommerce source only).
+	 *
+	 * @param array<string,string> $parent_row Parent row.
+	 * @param string               $vid        Variation id.
+	 * @return void
+	 */
+	private function remember_main_variation( array $parent_row, string $vid ): void {
+		if ( ! array_key_exists( 'Meta: prom_main_variation', $parent_row ) || '' === $vid ) {
+			return;
+		}
+
+		if ( Marketplace_Text::clean( $parent_row['Meta: prom_main_variation'] ) === $vid ) {
+			return;
+		}
+
+		$pid = (int) ( $parent_row['ID'] ?? 0 );
+
+		if ( $pid > 0 && function_exists( 'update_post_meta' ) ) {
+			update_post_meta( $pid, Marketplace_WC_Source::PROM_MAIN_VARIATION_META, $vid );
+		}
+	}
+
+	/**
 	 * Variable product: main offer + variations.
 	 *
 	 * @param array<string,string>|null        $parent_row Parent row.
@@ -1598,7 +1667,13 @@ class Prom_Feed extends Marketplace_Feed {
 		$main_idx = null;
 
 		if ( $try_parent && $slot_entries ) {
-			$main_idx = Prom_Variations::pick_main_variation_index( $slot_entries, $main_params );
+			// Prom keeps the size it first got under the main offer's id and later only takes
+			// its stock: the main offer stays on the same variation once it was exported.
+			$main_idx = self::remembered_main_index( $parent_row, $slot_entries, $full_by_vid, $main_params );
+
+			if ( null === $main_idx ) {
+				$main_idx = Prom_Variations::pick_main_variation_index( $slot_entries, $main_params );
+			}
 
 			if ( null === $main_idx ) {
 				$candidates = array();
@@ -1705,6 +1780,7 @@ class Prom_Feed extends Marketplace_Feed {
 
 					if ( $main_entry ) {
 						$used[ $main_entry[0] ] = true;
+						$this->remember_main_variation( $parent_row, (string) $main_entry[0] );
 					}
 				} else {
 					$res['skipped'] += $sk;
