@@ -1559,6 +1559,18 @@ if ( ! function_exists( 'wp_insert_term' ) ) {
 	}
 }
 
+if ( ! function_exists( 'term_exists' ) ) {
+	/**
+	 * @param int|string $term     Term name, slug or ID.
+	 * @param string     $taxonomy Taxonomy.
+	 * @param int|null   $parent   Parent term ID.
+	 * @return null
+	 */
+	function term_exists( $term, $taxonomy = '', $parent = null ) {
+		return null;
+	}
+}
+
 if ( ! function_exists( 'taxonomy_exists' ) ) {
 	/**
 	 * @param string $taxonomy Taxonomy.

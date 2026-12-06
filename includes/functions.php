@@ -1184,6 +1184,119 @@ function f2000cs_update_stock_status( $product_id, $stock_status ) {
 }
 
 /**
+ * Whether Factorial2000 Translator is active (its language and markup API is available).
+ *
+ * @return bool
+ */
+function f2000cs_translator_active() {
+	return class_exists( '\F2000TR\Languages' ) && class_exists( '\F2000TR\Strings' )
+		&& method_exists( '\F2000TR\Languages', 'with_language' )
+		&& method_exists( '\F2000TR\Strings', 'encode' );
+}
+
+/**
+ * Language code the Ukrainian feed text (name_ua, description_ua) is stored under.
+ *
+ * "uk" when the translator has it enabled, otherwise its main language.
+ *
+ * @return string
+ */
+function f2000cs_translator_uk_code() {
+	if ( \F2000TR\Languages::is_enabled( 'uk' ) ) {
+		return 'uk';
+	}
+
+	return (string) \F2000TR\Languages::get_default_language();
+}
+
+/**
+ * Text of an imported field in the translator's markup: [:uk]Привіт[:ru]Привет[:].
+ *
+ * The Ukrainian text goes to "uk", the Russian one (the YML <name>/<description> of an
+ * offer that also has a _ua variant) to "ru" when that language is enabled. Without the
+ * translator the Ukrainian text is returned as is. Fully tagged text replaces each
+ * language it carries on save, whatever language the admin is editing in, so an import
+ * started from the Russian dashboard no longer files Ukrainian text under [:ru].
+ *
+ * @param string $uk Ukrainian text (or the only text the feed has).
+ * @param string $ru Russian text, '' when the feed has none.
+ * @return string
+ */
+function f2000cs_translated_text( $uk, $ru = '' ) {
+	$uk = (string) $uk;
+	$ru = (string) $ru;
+
+	if ( ! f2000cs_translator_active() ) {
+		return '' !== trim( $uk ) ? $uk : $ru;
+	}
+
+	$map = array();
+	if ( '' !== trim( $uk ) ) {
+		$map[ f2000cs_translator_uk_code() ] = $uk;
+	}
+	if ( '' !== trim( $ru ) && $ru !== $uk && \F2000TR\Languages::is_enabled( 'ru' ) && ! isset( $map['ru'] ) ) {
+		$map['ru'] = $ru;
+	}
+
+	if ( array() === $map ) {
+		return $uk;
+	}
+
+	$tagged = \F2000TR\Strings::encode( $map );
+
+	return '' !== $tagged ? $tagged : $uk;
+}
+
+/**
+ * Whether a stored field already holds the feed text, per language when translated.
+ *
+ * @param string $stored Raw stored value (post_title / post_content / post_excerpt).
+ * @param string $uk     Ukrainian feed text.
+ * @param string $ru     Russian feed text, '' when none.
+ * @return bool
+ */
+function f2000cs_translated_text_unchanged( $stored, $uk, $ru = '' ) {
+	$stored = (string) $stored;
+
+	if ( ! f2000cs_translator_active() || ! method_exists( '\F2000TR\Strings', 'decode' ) ) {
+		return $stored === (string) $uk;
+	}
+
+	$map = \F2000TR\Strings::decode( $stored );
+	if ( ! is_array( $map ) || ! array_filter( $map, 'strlen' ) ) {
+		// Untagged value: compare the text itself.
+		return trim( $stored ) === trim( (string) $uk ) && '' === trim( (string) $ru );
+	}
+
+	$uk_code = f2000cs_translator_uk_code();
+	if ( trim( (string) ( $map[ $uk_code ] ?? '' ) ) !== trim( (string) $uk ) ) {
+		return false;
+	}
+	if ( '' !== trim( (string) $ru ) && $ru !== $uk && \F2000TR\Languages::is_enabled( 'ru' ) ) {
+		return trim( (string) ( $map['ru'] ?? '' ) ) === trim( (string) $ru );
+	}
+
+	return true;
+}
+
+/**
+ * Run an import step with the translator switched to the Ukrainian language.
+ *
+ * Untagged values written meanwhile (attribute terms, variation titles) are then filed as
+ * Ukrainian instead of the language the admin last picked in the dashboard.
+ *
+ * @param callable $callback Import step.
+ * @return mixed The callback's result.
+ */
+function f2000cs_with_import_language( callable $callback ) {
+	if ( ! f2000cs_translator_active() ) {
+		return $callback();
+	}
+
+	return \F2000TR\Languages::with_language( f2000cs_translator_uk_code(), $callback );
+}
+
+/**
  * Set a managed stock quantity directly (post meta and the lookup table).
  *
  * The stock status is written separately from the same offer, so the two never disagree.

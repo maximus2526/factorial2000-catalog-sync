@@ -203,13 +203,32 @@ class XML_Parser {
 
 			foreach ( $offers as $offer ) {
 				foreach ( array_keys( (array) ( $offer['attributes'] ?? array() ) ) as $attr_name ) {
-					if ( $this->attribute_taxonomy( (string) $attr_name ) === (string) $taxonomy ) {
-						$variation_attributes[ (string) $attr_name ] = array();
+					$attr_name = (string) $attr_name;
+					// A parent made by an older import may use the transliterated taxonomy.
+					if ( in_array( (string) $taxonomy, array( $this->attribute_taxonomy( $attr_name ), $this->legacy_attribute_taxonomy( $attr_name ) ), true ) ) {
+						$variation_attributes[ $attr_name ]              = array();
+						$this->attribute_taxonomy_override[ $attr_name ] = (string) $taxonomy;
 					}
 				}
 			}
 		}
 
+		try {
+			return $this->add_variations_with_attributes( $parent_id, $offers, $variation_attributes );
+		} finally {
+			$this->attribute_taxonomy_override = array();
+		}
+	}
+
+	/**
+	 * Second half of add_variations_to_parent(), with the parent's taxonomies pinned.
+	 *
+	 * @param int   $parent_id            Variable product ID.
+	 * @param array $offers               New offers of the group.
+	 * @param array $variation_attributes Feed attribute name => [] for each variation taxonomy.
+	 * @return int Number of variations created.
+	 */
+	private function add_variations_with_attributes( int $parent_id, array $offers, array $variation_attributes ): int {
 		if ( empty( $variation_attributes ) ) {
 			f2000cs_log( sprintf( 'Cannot add variations to product #%d: its variation attribute is missing in the new offers', $parent_id ) );
 			return 0;
@@ -228,7 +247,7 @@ class XML_Parser {
 					continue 2;
 				}
 				// Variations store the term slug; a value without a term cannot be taken yet.
-				$term  = get_term_by( 'name', $value, $this->attribute_taxonomy( (string) $attr_name ) );
+				$term  = $this->find_attribute_term( $value, $this->attribute_taxonomy( (string) $attr_name ) );
 				$key[] = $term ? (string) $term->slug : "\0new:" . $value;
 			}
 
@@ -251,19 +270,13 @@ class XML_Parser {
 		}
 
 		foreach ( $variation_attributes as $attr_name => $values ) {
-			$taxonomy = $this->attribute_taxonomy( $attr_name );
+			$taxonomy = $this->ensure_attribute_taxonomy( $attr_name );
 			$term_ids = array();
 
 			foreach ( array_unique( $values ) as $value ) {
-				$term = get_term_by( 'name', $value, $taxonomy );
+				$term = $this->attribute_term( (string) $value, $taxonomy );
 				if ( $term ) {
 					$term_ids[] = (int) $term->term_id;
-					continue;
-				}
-
-				$term_info = $this->insert_term_with_slug( $value, $taxonomy );
-				if ( ! is_wp_error( $term_info ) ) {
-					$term_ids[] = (int) $term_info['term_id'];
 				}
 			}
 
@@ -325,13 +338,245 @@ class XML_Parser {
 	}
 
 	/**
-	 * WooCommerce taxonomy of a feed attribute name (pa_ + transliterated slug, max 32 chars).
+	 * Russian (and alternative) feed parameter names => Ukrainian attribute label.
+	 *
+	 * Feeds like Vik-Tailor name their params in Russian ("Размер", "Цвет"); the shop's
+	 * attributes carry Ukrainian labels ("Розмір" = pa_size). Without this the import made
+	 * a parallel pa_razmer the theme and filters know nothing about.
+	 */
+	const ATTRIBUTE_LABEL_SYNONYMS = array(
+		'размер'               => 'розмір',
+		'размеры'              => 'розмір',
+		'розміри'              => 'розмір',
+		'цвет'                 => 'колір',
+		'материал'             => 'матеріал',
+		'производитель'        => 'виробник',
+		'пол'                  => 'стать',
+		'страна производитель' => 'країна виробник',
+		'страна-производитель' => 'країна виробник',
+		'страна производства'  => 'країна виробник',
+		'состав'               => 'склад',
+		'международный размер' => 'міжнародний розмір',
+		'размер обуви'         => 'розмір взуття',
+		'длина'                => 'довжина',
+		'утеплитель'           => 'утеплювач',
+		'гарантия'             => 'гарантія',
+	);
+
+	/**
+	 * Per-call overrides: feed attribute name => taxonomy (an existing parent's taxonomy).
+	 *
+	 * @var array<string,string>
+	 */
+	protected $attribute_taxonomy_override = array();
+
+	/**
+	 * Request cache: normalized label => attribute name (without pa_).
+	 *
+	 * @var array<string,string>|null
+	 */
+	private $attribute_labels = null;
+
+	/**
+	 * Normalize an attribute label for matching: lower case, single spaces, е for ё.
+	 *
+	 * @param string $label Label.
+	 * @return string
+	 */
+	protected function normalize_attribute_label( string $label ): string {
+		$label = mb_strtolower( trim( wp_strip_all_tags( $label ) ) );
+		$label = str_replace( 'ё', 'е', $label );
+
+		return (string) preg_replace( '/\s+/u', ' ', $label );
+	}
+
+	/**
+	 * Existing WooCommerce attributes by every language of their label.
+	 *
+	 * Read from the table, not wc_get_attribute_taxonomies(): its transient can be stale
+	 * right after an attribute was created.
+	 *
+	 * @return array<string,string> Normalized label => attribute name.
+	 */
+	protected function attribute_labels(): array {
+		if ( null !== $this->attribute_labels ) {
+			return $this->attribute_labels;
+		}
+
+		global $wpdb;
+		$this->attribute_labels = array();
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Fresh attribute list (the WC transient can be stale).
+		$rows = $wpdb->get_results( "SELECT attribute_name, attribute_label FROM {$wpdb->prefix}woocommerce_attribute_taxonomies ORDER BY attribute_id ASC" );
+
+		foreach ( (array) $rows as $row ) {
+			$name = (string) $row->attribute_name;
+			// "[:uk]Колір[:ru]Цвет[:]" matches in either language.
+			$parts = preg_split( '/\[:[a-z]{2}(?:_[a-z]{2})?\]|\[:\]/i', (string) $row->attribute_label );
+			foreach ( (array) $parts as $part ) {
+				$key = $this->normalize_attribute_label( (string) $part );
+				// The oldest attribute wins a shared label.
+				if ( '' !== $key && ! isset( $this->attribute_labels[ $key ] ) ) {
+					$this->attribute_labels[ $key ] = $name;
+				}
+			}
+		}
+
+		return $this->attribute_labels;
+	}
+
+	/**
+	 * WooCommerce taxonomy of a feed attribute name.
+	 *
+	 * An existing attribute is reused when its label matches the name, or the Ukrainian
+	 * label the name is a synonym of ("Размер" => "Розмір"); the Ukrainian label is tried
+	 * first, so a Russian duplicate made by an older import is not picked. Otherwise
+	 * pa_ + transliterated slug (max 32 chars), as before.
 	 *
 	 * @param string $attr_name Feed attribute name.
 	 * @return string
 	 */
 	protected function attribute_taxonomy( string $attr_name ): string {
+		if ( isset( $this->attribute_taxonomy_override[ $attr_name ] ) ) {
+			return $this->attribute_taxonomy_override[ $attr_name ];
+		}
+
+		$labels = $this->attribute_labels();
+		$key    = $this->normalize_attribute_label( $attr_name );
+
+		$candidates = array();
+		if ( isset( self::ATTRIBUTE_LABEL_SYNONYMS[ $key ] ) ) {
+			$candidates[] = self::ATTRIBUTE_LABEL_SYNONYMS[ $key ];
+		}
+		$candidates[] = $key;
+
+		foreach ( $candidates as $candidate ) {
+			if ( isset( $labels[ $candidate ] ) ) {
+				return substr( 'pa_' . $labels[ $candidate ], 0, 32 );
+			}
+		}
+
+		return $this->legacy_attribute_taxonomy( $attr_name );
+	}
+
+	/**
+	 * Taxonomy older imports used for a feed attribute name: pa_ + transliterated slug.
+	 *
+	 * @param string $attr_name Feed attribute name.
+	 * @return string
+	 */
+	protected function legacy_attribute_taxonomy( string $attr_name ): string {
 		return substr( 'pa_' . $this->sanitize_for_taxonomy( $attr_name ), 0, 32 );
+	}
+
+	/**
+	 * Taxonomy of a feed attribute, created and registered for this request when missing.
+	 *
+	 * @param string $attr_name Feed attribute name.
+	 * @return string
+	 */
+	protected function ensure_attribute_taxonomy( string $attr_name ): string {
+		$taxonomy = $this->attribute_taxonomy( $attr_name );
+
+		if ( ! taxonomy_exists( $taxonomy ) ) {
+			$this->ensure_global_attribute( $attr_name, substr( $taxonomy, 3 ) );
+			register_taxonomy(
+				$taxonomy,
+				array( 'product' ),
+				array(
+					'labels'       => array( 'name' => $attr_name ),
+					'hierarchical' => false,
+					'show_ui'      => true,
+					'query_var'    => true,
+					'rewrite'      => false,
+				)
+			);
+			$this->attribute_labels = null;
+		}
+
+		return $taxonomy;
+	}
+
+	/**
+	 * Find an attribute term by its name or by the slug the import gives it.
+	 *
+	 * The name alone is not enough: with the translator active a stored name can be
+	 * "[:ru]S[:]", which get_term_by( 'name', 'S' ) never finds.
+	 *
+	 * @param string $value    Term name from the feed.
+	 * @param string $taxonomy Taxonomy.
+	 * @return \WP_Term|null
+	 */
+	protected function find_attribute_term( string $value, string $taxonomy ) {
+		$value = trim( $value );
+		if ( '' === $value ) {
+			return null;
+		}
+
+		$term = get_term_by( 'name', $value, $taxonomy );
+		if ( is_object( $term ) && ! empty( $term->term_id ) ) {
+			return $term;
+		}
+
+		$slug = $this->sanitize_slug( $value );
+		if ( '' !== $slug ) {
+			$term = get_term_by( 'slug', $slug, $taxonomy );
+			if ( is_object( $term ) && ! empty( $term->term_id ) ) {
+				return $term;
+			}
+		}
+
+		$found = term_exists( $value, $taxonomy );
+		if ( is_array( $found ) && ! empty( $found['term_id'] ) ) {
+			return $this->term_object( (int) $found['term_id'], $taxonomy, $value );
+		}
+
+		return null;
+	}
+
+	/**
+	 * Term of an attribute value, created when missing.
+	 *
+	 * @param string $value    Term name from the feed.
+	 * @param string $taxonomy Taxonomy.
+	 * @return \WP_Term|object|null Object with term_id and slug.
+	 */
+	protected function attribute_term( string $value, string $taxonomy ) {
+		$term = $this->find_attribute_term( $value, $taxonomy );
+		if ( $term ) {
+			return $term;
+		}
+
+		$created = $this->insert_term_with_slug( trim( $value ), $taxonomy );
+		$term_id = 0;
+		if ( is_wp_error( $created ) ) {
+			// The translator answers "exists" for a term it found under another language.
+			$term_id = 'term_exists' === $created->get_error_code() ? (int) $created->get_error_data() : 0;
+		} elseif ( is_array( $created ) ) {
+			$term_id = (int) $created['term_id'];
+		}
+
+		return $term_id ? $this->term_object( $term_id, $taxonomy, $value ) : null;
+	}
+
+	/**
+	 * Term by ID, or a minimal stand-in (term_id, slug) when it cannot be loaded.
+	 *
+	 * @param int    $term_id  Term ID.
+	 * @param string $taxonomy Taxonomy.
+	 * @param string $value    Feed value (for the slug of the stand-in).
+	 * @return object
+	 */
+	private function term_object( int $term_id, string $taxonomy, string $value ) {
+		$term = function_exists( 'get_term' ) ? get_term( $term_id, $taxonomy ) : null;
+		if ( is_object( $term ) && ! is_wp_error( $term ) && ! empty( $term->term_id ) ) {
+			return $term;
+		}
+
+		return (object) array(
+			'term_id' => $term_id,
+			'slug'    => $this->sanitize_slug( $value ),
+		);
 	}
 
 	/**
@@ -556,7 +801,11 @@ class XML_Parser {
 		Page_Cache::begin_batch();
 
 		try {
-			return $this->run_import_products( $offset, $limit );
+			return f2000cs_with_import_language(
+				function () use ( $offset, $limit ) {
+					return $this->run_import_products( $offset, $limit );
+				}
+			);
 		} finally {
 			Page_Cache::end_batch();
 		}
@@ -799,9 +1048,12 @@ class XML_Parser {
 		$sku      = (string) $offer['id'];
 		$group_id = isset( $offer['group_id'] ) ? (string) $offer['group_id'] : '';
 		$title    = (string) $offer->name;
+		$title_ru = '';
 
+		// With a _ua variant the plain <name>/<description> is the Russian text.
 		if ( ! empty( $offer->name_ua ) ) {
-			$title = (string) $offer->name_ua;
+			$title_ru = $title;
+			$title    = (string) $offer->name_ua;
 		}
 
 		$price     = f2000cs_parse_price( (string) $offer->price );
@@ -819,10 +1071,12 @@ class XML_Parser {
 				}
 			}
 		}
-		$desc = (string) $offer->description;
+		$desc    = (string) $offer->description;
+		$desc_ru = '';
 
 		if ( ! empty( $offer->description_ua ) ) {
-			$desc = (string) $offer->description_ua;
+			$desc_ru = $desc;
+			$desc    = (string) $offer->description_ua;
 		}
 
 		// Support multiple <categoryId> elements (YML allows several per offer).
@@ -883,9 +1137,11 @@ class XML_Parser {
 			'sku'        => $sku,
 			'group_id'   => $group_id,
 			'title'      => $title,
+			'title_ru'   => $title_ru,
 			'price'      => $price,
 			'old_price'  => $old_price,
 			'desc'       => $desc,
+			'desc_ru'    => $desc_ru,
 			'category'   => $category,
 			'available'  => $available,
 			'vendor'     => $vendor,
@@ -925,8 +1181,10 @@ class XML_Parser {
 
 		// Feed content is third-party: strip unsafe tags from titles and
 		// sanitize descriptions against the post_content allowed set.
-		$title = wp_strip_all_tags( (string) $title );
-		$desc  = wp_kses_post( (string) $desc );
+		$title    = wp_strip_all_tags( (string) $title );
+		$desc     = wp_kses_post( (string) $desc );
+		$title_ru = wp_strip_all_tags( (string) ( $offer_data['title_ru'] ?? '' ) );
+		$desc_ru  = wp_kses_post( (string) ( $offer_data['desc_ru'] ?? '' ) );
 
 		// Check if product already exists (передаємо SKU без префіксу)
 		$existing_product = $this->get_product_ids_by_skus( array( $sku ) );
@@ -942,9 +1200,9 @@ class XML_Parser {
 
 		$post_id = wp_insert_post(
 			array(
-				'post_title'   => $title,
+				'post_title'   => f2000cs_translated_text( $title, $title_ru ),
 				'post_name'    => $this->sanitize_slug( $title ),
-				'post_content' => $desc,
+				'post_content' => f2000cs_translated_text( $desc, $desc_ru ),
 				'post_status'  => $this->product_status,
 				'post_type'    => 'product',
 			)
@@ -1044,13 +1302,15 @@ class XML_Parser {
 
 		// Extract base product name (without size/color)
 		$parent_name = $this->extract_base_product_name( array_column( $variations_data, 'title' ) );
+		$titles_ru   = array_filter( array_map( 'strval', array_column( $variations_data, 'title_ru' ) ) );
+		$parent_ru   = $titles_ru ? $this->extract_base_product_name( array_values( $titles_ru ) ) : '';
 
 		// Create parent variable product
 		$parent_id = wp_insert_post(
 			array(
-				'post_title'   => wp_strip_all_tags( (string) $parent_name ),
+				'post_title'   => f2000cs_translated_text( wp_strip_all_tags( (string) $parent_name ), wp_strip_all_tags( $parent_ru ) ),
 				'post_name'    => $this->sanitize_slug( $parent_name ),
-				'post_content' => wp_kses_post( (string) $base_data['desc'] ),
+				'post_content' => f2000cs_translated_text( wp_kses_post( (string) $base_data['desc'] ), wp_kses_post( (string) ( $base_data['desc_ru'] ?? '' ) ) ),
 				'post_status'  => $this->product_status,
 				'post_type'    => 'product',
 			)
@@ -1151,7 +1411,8 @@ class XML_Parser {
 			$base_name = preg_replace( $pattern, '', $base_name );
 		}
 
-		return trim( $base_name );
+		// "Куртка, Black MultiCam, S" loses the size but keeps its separator.
+		return (string) preg_replace( '/^[\s,;\-–—]+|[\s,;\-–—]+$/u', '', (string) $base_name );
 	}
 
 	/**
@@ -1264,30 +1525,7 @@ class XML_Parser {
 				continue;
 			}
 
-			// Create sanitized taxonomy name
-			$taxonomy_name = $this->sanitize_for_taxonomy( $attr_name );
-			$taxonomy      = 'pa_' . $taxonomy_name;
-
-			// Ensure taxonomy length doesn't exceed 32 characters
-			if ( strlen( $taxonomy ) > 32 ) {
-				$taxonomy = substr( $taxonomy, 0, 32 );
-			}
-
-			// Register taxonomy if not exists
-			if ( ! taxonomy_exists( $taxonomy ) ) {
-				$this->ensure_global_attribute( $attr_name, $taxonomy_name );
-				register_taxonomy(
-					$taxonomy,
-					array( 'product' ),
-					array(
-						'labels'       => array( 'name' => $attr_name ),
-						'hierarchical' => false,
-						'show_ui'      => true,
-						'query_var'    => true,
-						'rewrite'      => false,
-					)
-				);
-			}
+			$taxonomy = $this->ensure_attribute_taxonomy( (string) $attr_name );
 
 			// Create terms and assign to product
 			$term_ids = array();
@@ -1296,14 +1534,9 @@ class XML_Parser {
 					continue;
 				}
 
-				$term = get_term_by( 'name', $value, $taxonomy );
-				if ( ! $term ) {
-					$term_info = $this->insert_term_with_slug( $value, $taxonomy );
-					if ( ! is_wp_error( $term_info ) ) {
-						$term_ids[] = $term_info['term_id'];
-					}
-				} else {
-					$term_ids[] = $term->term_id;
+				$term = $this->attribute_term( (string) $value, $taxonomy );
+				if ( $term ) {
+					$term_ids[] = (int) $term->term_id;
 				}
 			}
 
@@ -1332,8 +1565,7 @@ class XML_Parser {
 						continue;
 					}
 
-					$taxonomy_name = $this->sanitize_for_taxonomy( $attr_name );
-					$taxonomy      = 'pa_' . $taxonomy_name;
+					$taxonomy = $this->attribute_taxonomy( (string) $attr_name );
 
 					// Skip if already added as variation attribute
 					if ( isset( $product_attributes[ $taxonomy ] ) ) {
@@ -1355,25 +1587,11 @@ class XML_Parser {
 
 		// Add collected non-variation attributes to product
 		foreach ( $non_variation_attributes as $attr_name => $attr_values ) {
-			$taxonomy_name = $this->sanitize_for_taxonomy( $attr_name );
-			$taxonomy      = 'pa_' . $taxonomy_name;
+			$taxonomy = $this->ensure_attribute_taxonomy( (string) $attr_name );
 
-			// Register taxonomy if not exists
-			if ( ! taxonomy_exists( $taxonomy ) ) {
-				// Ensure global attribute exists so it appears in admin UI
-				$this->ensure_global_attribute( $attr_name, $taxonomy_name );
-
-				register_taxonomy(
-					$taxonomy,
-					array( 'product' ),
-					array(
-						'labels'       => array( 'name' => $attr_name ),
-						'hierarchical' => false,
-						'show_ui'      => true,
-						'query_var'    => true,
-						'rewrite'      => false,
-					)
-				);
+			// Two feed names can land on one attribute ("Цвет" and "Колір"): keep the first.
+			if ( isset( $product_attributes[ $taxonomy ] ) ) {
+				continue;
 			}
 
 			// Create all terms
@@ -1383,17 +1601,13 @@ class XML_Parser {
 					continue;
 				}
 
-				$term = get_term_by( 'name', $attr_value, $taxonomy );
-				if ( ! $term ) {
-					$term_info = $this->insert_term_with_slug( $attr_value, $taxonomy );
-					if ( ! is_wp_error( $term_info ) ) {
-						$term_ids[] = $term_info['term_id'];
-					}
-				} else {
-					$term_ids[] = $term->term_id;
+				$term = $this->attribute_term( (string) $attr_value, $taxonomy );
+				if ( $term ) {
+					$term_ids[] = (int) $term->term_id;
 				}
 			}
 
+			$term_ids = array_values( array_unique( $term_ids ) );
 			if ( ! empty( $term_ids ) ) {
 				wp_set_object_terms( $parent_id, $term_ids, $taxonomy );
 
@@ -1529,17 +1743,12 @@ class XML_Parser {
 			}
 
 			foreach ( $variation_attributes as $attr_name => $attr_values ) {
-				$taxonomy_name = $this->sanitize_for_taxonomy( $attr_name );
-				$taxonomy      = 'pa_' . $taxonomy_name;
-
-				if ( strlen( $taxonomy ) > 32 ) {
-					$taxonomy = substr( $taxonomy, 0, 32 );
-				}
+				$taxonomy = $this->attribute_taxonomy( (string) $attr_name );
 
 				if ( isset( $variation_data['attributes'][ $attr_name ] ) ) {
-					$attr_value = $variation_data['attributes'][ $attr_name ];
+					$attr_value = (string) $variation_data['attributes'][ $attr_name ];
 
-					$term = get_term_by( 'name', $attr_value, $taxonomy );
+					$term = $this->find_attribute_term( $attr_value, $taxonomy );
 					if ( $term ) {
 						update_post_meta( $variation_id, 'attribute_' . $taxonomy, $term->slug );
 					}
@@ -1939,7 +2148,8 @@ class XML_Parser {
 	 * @return array<int, string>
 	 */
 	protected function split_attribute_values( string $value ): array {
-		$parts = array_map( 'trim', explode( ';', $value ) );
+		// "; " joins repeated params; some feeds (Vik-Tailor) list values as "SoftShell|Полиэстер".
+		$parts = array_map( 'trim', preg_split( '/[;|]/u', $value ) );
 
 		return array_values(
 			array_filter(
@@ -1971,42 +2181,17 @@ class XML_Parser {
 				continue;
 			}
 
-			// Sanitize and create taxonomy name
-			$taxonomy_name = $this->sanitize_for_taxonomy( $name );
-			$taxonomy      = 'pa_' . $taxonomy_name;
+			$taxonomy = $this->ensure_attribute_taxonomy( (string) $name );
 
-			if ( strlen( $taxonomy ) > 32 ) {
-				$taxonomy = substr( $taxonomy, 0, 32 );
-			}
-
-			// Register taxonomy if not exists
-			if ( ! taxonomy_exists( $taxonomy ) ) {
-				// Ensure global attribute exists so taxonomy is properly registered by WC
-				$this->ensure_global_attribute( $name, $taxonomy_name );
-				register_taxonomy(
-					$taxonomy,
-					array( 'product' ),
-					array(
-						'labels'       => array(
-							'name' => $name,
-						),
-						'hierarchical' => false,
-						'show_ui'      => true,
-						'query_var'    => true,
-						'rewrite'      => false,
-					)
-				);
+			// Two feed names can land on one attribute ("Цвет" and "Колір"): keep the first.
+			if ( isset( $product_attributes[ $taxonomy ] ) ) {
+				continue;
 			}
 
 			$term_ids = array();
 			foreach ( $this->split_attribute_values( (string) $value ) as $single_value ) {
-				$term = get_term_by( 'name', $single_value, $taxonomy );
-				if ( ! $term ) {
-					$term_info = $this->insert_term_with_slug( $single_value, $taxonomy );
-					if ( ! is_wp_error( $term_info ) ) {
-						$term_ids[] = (int) $term_info['term_id'];
-					}
-				} else {
+				$term = $this->attribute_term( (string) $single_value, $taxonomy );
+				if ( $term ) {
 					$term_ids[] = (int) $term->term_id;
 				}
 			}
