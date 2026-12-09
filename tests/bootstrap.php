@@ -75,6 +75,7 @@ require_once __DIR__ . '/../includes/marketplace/class-prom-category-sync.php';
 require_once __DIR__ . '/../includes/class-frontend-display.php';
 require_once __DIR__ . '/../includes/class-buy-on-prom.php';
 require_once __DIR__ . '/../includes/marketplace/class-prom-id-fill.php';
+require_once __DIR__ . '/../includes/marketplace/class-prom-chars-exchange.php';
 
 if ( ! defined( 'F2000CS_VERSION' ) ) {
 	define( 'F2000CS_VERSION', '0.7.11' );
