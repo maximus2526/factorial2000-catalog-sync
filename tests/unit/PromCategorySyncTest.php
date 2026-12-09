@@ -7,6 +7,28 @@
 
 use F2000CS\Prom_Category_Sync;
 
+if ( ! function_exists( 'add_query_arg' ) ) {
+	/**
+	 * Append query arguments to a URL.
+	 *
+	 * @param array  $args Arguments.
+	 * @param string $url  Base URL.
+	 * @return string
+	 */
+	function add_query_arg( $args, $url ) {
+		$parts = parse_url( $url );
+		$query = array();
+
+		if ( isset( $parts['query'] ) ) {
+			parse_str( $parts['query'], $query );
+		}
+
+		$base = ( isset( $parts['scheme'] ) ? $parts['scheme'] . '://' : '' ) . ( $parts['host'] ?? '' ) . ( $parts['path'] ?? '' );
+
+		return $base . '?' . http_build_query( array_merge( $query, (array) $args ) );
+	}
+}
+
 /**
  * Prom category sync tests.
  */
@@ -378,5 +400,59 @@ final class F2000CS_Unit_PromCategorySyncTest extends F2000CS_Unit_TestCase {
 			}
 		);
 		$this->assertStringContainsString( 'Ще не завантажено', $empty );
+	}
+
+	/**
+	 * The settings screen lives in Marketplaces → Prom.ua.
+	 *
+	 * @return void
+	 */
+	public function test_panel_url_points_to_marketplaces_prom_tab() {
+		$url = Prom_Category_Sync::panel_url( array( 'f2000cs_notice' => 'saved' ) );
+
+		$this->assertStringContainsString( 'page=f2000cs-marketplaces', $url );
+		$this->assertStringContainsString( 'tab=prom', $url );
+		$this->assertStringContainsString( 'view=prosale', $url );
+		$this->assertStringContainsString( 'f2000cs_notice=saved', $url );
+	}
+
+	/**
+	 * Card summary: no key, never run, last run.
+	 *
+	 * @return void
+	 */
+	public function test_summary() {
+		delete_option( Prom_Category_Sync::TOKEN_OPTION );
+		$this->assertStringContainsString( 'API-ключ', Prom_Category_Sync::summary() );
+
+		update_option( Prom_Category_Sync::TOKEN_OPTION, 'secret-key' );
+		$this->assertStringContainsString( 'ще не запускалось', Prom_Category_Sync::summary() );
+
+		update_option(
+			Prom_Category_Sync::LAST_OPTION,
+			array(
+				'status'   => 'done',
+				'finished' => time(),
+				'posts'    => 16865,
+				'changed'  => 3,
+			)
+		);
+		$summary = Prom_Category_Sync::summary();
+		$this->assertStringContainsString( '16865', $summary );
+		$this->assertStringContainsString( 'змінилось 3', $summary );
+	}
+
+	/**
+	 * The panel never prints the stored key and links back to the Prom tab.
+	 *
+	 * @return void
+	 */
+	public function test_panel_hides_key_and_links_back() {
+		$html = $this->capture( array( Prom_Category_Sync::class, 'render_panel' ) );
+
+		$this->assertStringNotContainsString( 'secret-key', $html );
+		$this->assertStringContainsString( 'tab=prom', $html );
+		$this->assertStringContainsString( 'f2000cs_prom_cat_sync_save', $html );
+		$this->assertStringNotContainsString( '<h1', $html );
 	}
 }

@@ -73,7 +73,6 @@ class Prom_Category_Sync {
 		add_action( self::CRON_HOOK, array( __CLASS__, 'cron_run' ) );
 		add_action( self::CONT_HOOK, array( __CLASS__, 'cron_continue' ) );
 		add_action( 'admin_init', array( __CLASS__, 'sync_schedule' ) );
-		add_action( 'admin_menu', array( __CLASS__, 'add_menu' ), 20 );
 		add_action( 'admin_post_f2000cs_prom_cat_sync_save', array( __CLASS__, 'handle_save' ) );
 		add_action( 'add_meta_boxes_product', array( __CLASS__, 'add_meta_box' ) );
 	}
@@ -651,27 +650,64 @@ class Prom_Category_Sync {
 	 */
 
 	/**
-	 * Submenu «Категорії ProSale».
+	 * The settings screen: Marketplaces → Prom.ua → «Категорії ProSale».
 	 *
-	 * @return void
+	 * @param array $args Extra query args.
+	 * @return string
 	 */
-	public static function add_menu(): void {
-		add_submenu_page(
-			'f2000cs-update',
-			__( 'Категорії ProSale (Prom)', 'factorial2000-catalog-sync' ),
-			__( 'Категорії ProSale', 'factorial2000-catalog-sync' ),
-			'manage_options',
-			'f2000cs-prom-categories',
-			array( __CLASS__, 'render_page' )
+	public static function panel_url( array $args = array() ): string {
+		return add_query_arg(
+			array_merge(
+				array(
+					'page' => 'f2000cs-marketplaces',
+					'tab'  => 'prom',
+					'view' => 'prosale',
+				),
+				$args
+			),
+			admin_url( 'admin.php' )
 		);
 	}
 
 	/**
-	 * Settings page.
+	 * One line for the Prom.ua card on the Marketplaces page.
+	 *
+	 * @return string Plain text.
+	 */
+	public static function summary(): string {
+		if ( '' === self::token() ) {
+			return __( 'Не налаштовано: потрібен API-ключ Prom.', 'factorial2000-catalog-sync' );
+		}
+
+		$settings = self::settings();
+		$last     = self::last_report();
+		$state    = $settings['enabled']
+			? __( 'Увімкнено', 'factorial2000-catalog-sync' )
+			: __( 'Вимкнено', 'factorial2000-catalog-sync' );
+
+		if ( empty( $last['finished'] ) ) {
+			return $state . ' · ' . __( 'ще не запускалось', 'factorial2000-catalog-sync' );
+		}
+
+		if ( 'done' !== ( $last['status'] ?? '' ) ) {
+			return $state . ' · ' . __( 'остання спроба з помилкою', 'factorial2000-catalog-sync' );
+		}
+
+		return $state . ' · ' . sprintf(
+			/* translators: 1: date, 2: products with a category, 3: changed */
+			__( '%1$s: категорія у %2$d товарів, змінилось %3$d', 'factorial2000-catalog-sync' ),
+			wp_date( 'd.m.Y H:i', (int) $last['finished'] ),
+			(int) $last['posts'],
+			(int) $last['changed']
+		);
+	}
+
+	/**
+	 * Settings screen, rendered inside the Marketplaces page.
 	 *
 	 * @return void
 	 */
-	public static function render_page(): void {
+	public static function render_panel(): void {
 		if ( ! current_user_can( 'manage_options' ) ) {
 			return;
 		}
@@ -687,8 +723,21 @@ class Prom_Category_Sync {
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only notice flag after a redirect.
 		$notice = isset( $_GET['f2000cs_notice'] ) ? sanitize_key( wp_unslash( $_GET['f2000cs_notice'] ) ) : '';
 		?>
-		<div class="wrap">
-			<h1><?php esc_html_e( 'Категорії ProSale (Prom)', 'factorial2000-catalog-sync' ); ?></h1>
+		<div class="f2000cs-prosale">
+			<p><a href="
+			<?php
+			echo esc_url(
+				add_query_arg(
+					array(
+						'page' => 'f2000cs-marketplaces',
+						'tab'  => 'prom',
+					),
+					admin_url( 'admin.php' )
+				)
+			);
+			?>
+						">&larr; <?php esc_html_e( 'Prom.ua', 'factorial2000-catalog-sync' ); ?></a></p>
+			<h2><?php esc_html_e( 'Категорії ProSale', 'factorial2000-catalog-sync' ); ?></h2>
 			<?php if ( 'saved' === $notice ) : ?>
 				<div class="notice notice-success is-dismissible"><p><?php esc_html_e( 'Збережено.', 'factorial2000-catalog-sync' ); ?></p></div>
 			<?php elseif ( 'continued' === $notice ) : ?>
@@ -836,7 +885,7 @@ class Prom_Category_Sync {
 			$notice = 'continued' === $result['status'] ? 'continued' : 'ran';
 		}
 
-		wp_safe_redirect( admin_url( 'admin.php?page=f2000cs-prom-categories&f2000cs_notice=' . $notice ) );
+		wp_safe_redirect( self::panel_url( array( 'f2000cs_notice' => $notice ) ) );
 		exit;
 	}
 
@@ -891,7 +940,7 @@ class Prom_Category_Sync {
 		echo '<p class="description">' . esc_html__( 'Категорія маркетплейсу, у якій товар зараз стоїть на Prom (за нею рахується комісія ProSale). Лише для перегляду; категорію для вигрузки задає блок «Prom.ua».', 'factorial2000-catalog-sync' ) . '</p>';
 
 		if ( current_user_can( 'manage_options' ) ) {
-			echo '<p><a href="' . esc_url( admin_url( 'admin.php?page=f2000cs-prom-categories' ) ) . '">' . esc_html__( 'Налаштування синхронізації', 'factorial2000-catalog-sync' ) . '</a></p>';
+			echo '<p><a href="' . esc_url( self::panel_url() ) . '">' . esc_html__( 'Налаштування синхронізації', 'factorial2000-catalog-sync' ) . '</a></p>';
 		}
 	}
 }

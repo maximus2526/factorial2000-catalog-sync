@@ -16,6 +16,7 @@ use F2000CS\Marketplace_Registry;
 use F2000CS\Marketplace_Storage;
 use F2000CS\Marketplace_Text;
 use F2000CS\Prom_Categories;
+use F2000CS\Prom_Category_Sync;
 use F2000CS\Prom_Feed;
 use F2000CS\Rozetka_Feed;
 use F2000CS\Prom_Recommendations;
@@ -862,6 +863,16 @@ function f2000cs_marketplaces_page() {
 			return;
 		}
 
+		// Prom.ua → «Категорії ProSale»: the Prom API category sync has its own screen in this tab.
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only view switch.
+		$view = isset( $_GET['view'] ) ? sanitize_key( wp_unslash( $_GET['view'] ) ) : '';
+
+		if ( 'prosale' === $view && $feed instanceof Prom_Feed && class_exists( Prom_Category_Sync::class ) ) {
+			Prom_Category_Sync::render_panel();
+			echo '</div>';
+			return;
+		}
+
 		$settings = Marketplace_Registry::settings( $id );
 		$info     = Marketplace_Storage::info( $feed );
 		$result   = Marketplace_Job::last_result( $id );
@@ -992,6 +1003,16 @@ function f2000cs_marketplaces_page() {
 						<?php endif; ?>
 					</td>
 				</tr>
+				<?php if ( $feed instanceof Prom_Feed && class_exists( Prom_Category_Sync::class ) ) : ?>
+					<tr>
+						<th scope="row"><?php esc_html_e( 'Категорії ProSale', 'factorial2000-catalog-sync' ); ?></th>
+						<td>
+							<p><?php echo esc_html( Prom_Category_Sync::summary() ); ?></p>
+							<p class="description"><?php esc_html_e( 'Поточна категорія кожного товару на Prom (за нею рахується комісія ProSale) — завантажується з Prom API у блок «Категорія ProSale» товару.', 'factorial2000-catalog-sync' ); ?></p>
+							<p><a class="button" href="<?php echo esc_url( Prom_Category_Sync::panel_url() ); ?>"><?php esc_html_e( 'Налаштувати', 'factorial2000-catalog-sync' ); ?></a></p>
+						</td>
+					</tr>
+				<?php endif; ?>
 			</table>
 
 			<p>
