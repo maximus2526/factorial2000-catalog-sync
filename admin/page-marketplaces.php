@@ -16,8 +16,10 @@ use F2000CS\Marketplace_Registry;
 use F2000CS\Marketplace_Storage;
 use F2000CS\Marketplace_Text;
 use F2000CS\Prom_Categories;
+use F2000CS\Prom_Api;
 use F2000CS\Prom_Category_Sync;
 use F2000CS\Prom_Feed;
+use F2000CS\Prom_Id_Fill;
 use F2000CS\Rozetka_Feed;
 use F2000CS\Prom_Recommendations;
 
@@ -908,12 +910,13 @@ function f2000cs_marketplaces_page() {
 			return;
 		}
 
-		// Prom.ua → «Категорії ProSale»: the Prom API category sync has its own screen in this tab.
+		// Prom.ua → «Prom API»: the key and what uses it have their own screen in this tab
+		// ('prosale' is the old address of that screen).
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only view switch.
 		$view = isset( $_GET['view'] ) ? sanitize_key( wp_unslash( $_GET['view'] ) ) : '';
 
-		if ( 'prosale' === $view && $feed instanceof Prom_Feed && class_exists( Prom_Category_Sync::class ) ) {
-			Prom_Category_Sync::render_panel();
+		if ( in_array( $view, array( Prom_Api::VIEW, 'prosale' ), true ) && $feed instanceof Prom_Feed && class_exists( Prom_Api::class ) ) {
+			Prom_Api::render_panel();
 			echo '</div>';
 			return;
 		}
@@ -1048,13 +1051,19 @@ function f2000cs_marketplaces_page() {
 						<?php endif; ?>
 					</td>
 				</tr>
-				<?php if ( $feed instanceof Prom_Feed && class_exists( Prom_Category_Sync::class ) ) : ?>
+				<?php if ( $feed instanceof Prom_Feed && class_exists( Prom_Api::class ) ) : ?>
 					<tr>
-						<th scope="row"><?php esc_html_e( 'Категорії ProSale', 'factorial2000-catalog-sync' ); ?></th>
+						<th scope="row"><?php esc_html_e( 'Prom API', 'factorial2000-catalog-sync' ); ?></th>
 						<td>
-							<p><?php echo esc_html( Prom_Category_Sync::summary() ); ?></p>
-							<p class="description"><?php esc_html_e( 'Поточна категорія кожного товару на Prom (за нею рахується комісія ProSale) — завантажується з Prom API і видно в товарі, у блоці «Prom.ua — категорія і характеристики».', 'factorial2000-catalog-sync' ); ?></p>
-							<p><a class="button" href="<?php echo esc_url( Prom_Category_Sync::panel_url() ); ?>"><?php esc_html_e( 'Налаштувати', 'factorial2000-catalog-sync' ); ?></a></p>
+							<p><?php echo esc_html( Prom_Api::summary() ); ?></p>
+							<?php if ( class_exists( Prom_Category_Sync::class ) ) : ?>
+								<p><?php echo esc_html( __( 'Категорії ProSale:', 'factorial2000-catalog-sync' ) . ' ' . Prom_Category_Sync::summary() ); ?></p>
+							<?php endif; ?>
+							<?php if ( class_exists( Prom_Id_Fill::class ) ) : ?>
+								<p><?php echo esc_html( Prom_Id_Fill::summary() ); ?></p>
+							<?php endif; ?>
+							<p class="description"><?php esc_html_e( 'Ключ API кабінету Prom і все, що з ним працює: поточна категорія кожного товару на Prom (за нею рахується комісія ProSale) і кнопка «Купити на Prom» із заповненням ID товарів.', 'factorial2000-catalog-sync' ); ?></p>
+							<p><a class="button" href="<?php echo esc_url( Prom_Api::panel_url() ); ?>"><?php esc_html_e( 'Налаштувати', 'factorial2000-catalog-sync' ); ?></a></p>
 						</td>
 					</tr>
 				<?php endif; ?>

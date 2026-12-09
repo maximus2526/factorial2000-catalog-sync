@@ -374,7 +374,7 @@ final class F2000CS_Unit_PromCategorySyncTest extends F2000CS_Unit_TestCase {
 	}
 
 	/**
-	 * The settings screen lives in Marketplaces → Prom.ua.
+	 * The settings are a section of the «Prom API» screen in Marketplaces → Prom.ua.
 	 *
 	 * @return void
 	 */
@@ -383,8 +383,9 @@ final class F2000CS_Unit_PromCategorySyncTest extends F2000CS_Unit_TestCase {
 
 		$this->assertStringContainsString( 'page=f2000cs-marketplaces', $url );
 		$this->assertStringContainsString( 'tab=prom', $url );
-		$this->assertStringContainsString( 'view=prosale', $url );
+		$this->assertStringContainsString( 'view=api', $url );
 		$this->assertStringContainsString( 'f2000cs_notice=saved', $url );
+		$this->assertStringEndsWith( '#prosale', $url );
 	}
 
 	/**
@@ -425,5 +426,17 @@ final class F2000CS_Unit_PromCategorySyncTest extends F2000CS_Unit_TestCase {
 		$this->assertStringContainsString( 'tab=prom', $html );
 		$this->assertStringContainsString( 'f2000cs_prom_cat_sync_save', $html );
 		$this->assertStringNotContainsString( '<h1', $html );
+	}
+
+	/**
+	 * The section has no key field of its own: the key is saved by the «Prom API» form.
+	 *
+	 * @return void
+	 */
+	public function test_section_has_no_key_field_and_save_keeps_key() {
+		$html = $this->capture( array( Prom_Category_Sync::class, 'render_section' ) );
+
+		$this->assertStringNotContainsString( 'f2000cs_prom_api_token', $html );
+		$this->assertStringContainsString( 'id="prosale"', $html );
 	}
 }

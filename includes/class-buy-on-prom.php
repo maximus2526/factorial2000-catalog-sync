@@ -7,8 +7,10 @@
  * and the shortcode.
  *
  * How it works:
- * 1) Set the shop domain (e.g. rechovyk.prom.ua) and enable the button in settings.
- * 2) Fill the Prom product ID in the product card («Prom.ua — кнопка» box).
+ * 1) Set the shop domain (e.g. rechovyk.prom.ua) and enable the button on
+ *    Marketplaces → Prom.ua → «Prom API» (Prom_Id_Fill saves both options).
+ * 2) Fill the Prom product ID in the product card («Prom.ua — кнопка» box), or fill
+ *    every empty one from the Prom API on that screen.
  * 3) Place [f2000cs_buy_on_prom] into the single product layout.
  * Products without a Prom ID render nothing.
  *
@@ -363,7 +365,7 @@ class Buy_On_Prom {
 			<label for="f2000cs-buy-on-prom-id"><strong><?php esc_html_e( 'ID товару на Prom', 'factorial2000-catalog-sync' ); ?></strong></label>
 			<input type="text" id="f2000cs-buy-on-prom-id" name="f2000cs_buy_on_prom_id" value="<?php echo esc_attr( $value ); ?>" class="widefat" inputmode="numeric" placeholder="<?php esc_attr_e( 'напр. 3139502190', 'factorial2000-catalog-sync' ); ?>">
 		</p>
-		<p class="description"><?php esc_html_e( 'Число з адреси картки на Prom: prom.ua/ua/p3139502190-…. Без нього кнопка [f2000cs_buy_on_prom] не показується.', 'factorial2000-catalog-sync' ); ?></p>
+		<p class="description"><?php esc_html_e( 'Число з адреси картки на Prom: prom.ua/ua/p3139502190-…. Без нього кнопка [f2000cs_buy_on_prom] не показується. Порожні ID усіх товарів можна заповнити з Prom API: Маркетплейси → Prom.ua → Prom API.', 'factorial2000-catalog-sync' ); ?></p>
 		<?php
 	}
 

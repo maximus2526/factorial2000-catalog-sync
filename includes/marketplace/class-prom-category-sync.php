@@ -10,6 +10,9 @@
  * Read-only towards Prom and towards the feed: the per-product override
  * _f2000cs_prom_category_id is never written, so the Prom feed does not change.
  *
+ * The API key, the HTTP calls and the settings screen are Prom_Api's: this class
+ * renders the «Категорії ProSale» section of the «Prom API» screen.
+ *
  * Premium-only file (lives in /includes/marketplace/).
  *
  * @package Factorial2000_Catalog_Sync
@@ -27,12 +30,12 @@ class Prom_Category_Sync {
 	const CRON_HOOK       = 'f2000cs_prom_category_sync';
 	const CONT_HOOK       = 'f2000cs_prom_category_sync_continue';
 	const STATE_OPTION    = 'f2000cs_prom_cat_sync_state';
-	const TOKEN_OPTION    = 'f2000cs_prom_api_token';
+	const TOKEN_OPTION    = Prom_Api::TOKEN_OPTION;
 	const SETTINGS_OPTION = 'f2000cs_prom_cat_sync';
 	const LAST_OPTION     = 'f2000cs_prom_cat_sync_last';
 	const LOCK            = 'f2000cs_prom_cat_sync_lock';
-	const API_BASE        = 'https://my.prom.ua/api/v1';
-	const PAGE_LIMIT      = 100;
+	const API_BASE        = Prom_Api::API_BASE;
+	const PAGE_LIMIT      = Prom_Api::PAGE_LIMIT;
 
 	/**
 	 * Meta: Prom marketplace category id the product is in right now.
@@ -77,42 +80,31 @@ class Prom_Category_Sync {
 	}
 
 	/**
-	 * API key: the F2000CS_PROM_API_TOKEN constant (wp-config.php) wins over the option.
+	 * API key (Prom_Api::token()).
 	 *
 	 * @return string
 	 */
 	public static function token(): string {
-		if ( defined( 'F2000CS_PROM_API_TOKEN' ) && '' !== trim( (string) constant( 'F2000CS_PROM_API_TOKEN' ) ) ) {
-			return trim( (string) constant( 'F2000CS_PROM_API_TOKEN' ) );
-		}
-
-		return trim( (string) get_option( self::TOKEN_OPTION, '' ) );
+		return Prom_Api::token();
 	}
 
 	/**
-	 * Whether the key comes from wp-config.php.
+	 * Whether the key comes from wp-config.php (Prom_Api::token_from_constant()).
 	 *
 	 * @return bool
 	 */
 	public static function token_from_constant(): bool {
-		return defined( 'F2000CS_PROM_API_TOKEN' ) && '' !== trim( (string) constant( 'F2000CS_PROM_API_TOKEN' ) );
+		return Prom_Api::token_from_constant();
 	}
 
 	/**
-	 * Save the key (never autoloaded). Empty deletes it.
+	 * Save the key (Prom_Api::save_token()).
 	 *
 	 * @param string $token API key.
 	 * @return void
 	 */
 	public static function save_token( string $token ): void {
-		$token = trim( $token );
-
-		if ( '' === $token ) {
-			delete_option( self::TOKEN_OPTION );
-			return;
-		}
-
-		update_option( self::TOKEN_OPTION, $token, false );
+		Prom_Api::save_token( $token );
 	}
 
 	/**
@@ -567,56 +559,14 @@ class Prom_Category_Sync {
 	}
 
 	/**
-	 * One page of products/list. Retries 429 and 5xx a few times.
+	 * One page of products/list (Prom_Api::products_page()).
 	 *
 	 * @param int $last_id  Last Prom id of the previous page (0 = first page).
 	 * @param int $pause_ms Base pause between retries.
 	 * @return array|\WP_Error Products.
 	 */
 	public static function fetch_page( int $last_id, int $pause_ms = 1000 ) {
-		$url = self::API_BASE . '/products/list?limit=' . self::PAGE_LIMIT . ( $last_id > 0 ? '&last_id=' . $last_id : '' );
-
-		for ( $attempt = 0; $attempt < 4; $attempt++ ) {
-			$response = wp_remote_get(
-				$url,
-				array(
-					'timeout' => 60,
-					'headers' => array(
-						'Authorization' => 'Bearer ' . self::token(),
-						'Accept'        => 'application/json',
-					),
-				)
-			);
-
-			if ( is_wp_error( $response ) ) {
-				// The message is WP's own (no headers), so it never carries the key.
-				$error = new \WP_Error( 'f2000cs_prom_http', 'Prom API request failed: ' . $response->get_error_message() );
-				self::pause( $pause_ms * ( $attempt + 1 ) );
-				continue;
-			}
-
-			$code = (int) wp_remote_retrieve_response_code( $response );
-
-			if ( 401 === $code || 403 === $code ) {
-				return new \WP_Error( 'f2000cs_prom_auth', 'Prom API rejected the key (HTTP ' . $code . ').' );
-			}
-
-			if ( 429 === $code || $code >= 500 ) {
-				$error = new \WP_Error( 'f2000cs_prom_http', 'Prom API HTTP ' . $code . '.' );
-				self::pause( max( $pause_ms, 1000 ) * ( $attempt + 2 ) );
-				continue;
-			}
-
-			$data = json_decode( (string) wp_remote_retrieve_body( $response ), true );
-
-			if ( 200 !== $code || ! is_array( $data ) || ! isset( $data['products'] ) || ! is_array( $data['products'] ) ) {
-				return new \WP_Error( 'f2000cs_prom_response', 'Unexpected Prom API response (HTTP ' . $code . ').' );
-			}
-
-			return array_values( $data['products'] );
-		}
-
-		return $error ?? new \WP_Error( 'f2000cs_prom_http', 'Prom API request failed.' );
+		return Prom_Api::products_page( $last_id, $pause_ms );
 	}
 
 	/**
@@ -626,9 +576,7 @@ class Prom_Category_Sync {
 	 * @return void
 	 */
 	private static function pause( int $ms ): void {
-		if ( $ms > 0 ) {
-			usleep( $ms * 1000 );
-		}
+		Prom_Api::pause( $ms );
 	}
 
 	/**
@@ -649,23 +597,13 @@ class Prom_Category_Sync {
 	 */
 
 	/**
-	 * The settings screen: Marketplaces → Prom.ua → «Категорії ProSale».
+	 * The settings: section «Категорії ProSale» of the «Prom API» screen (Marketplaces → Prom.ua).
 	 *
 	 * @param array $args Extra query args.
 	 * @return string
 	 */
 	public static function panel_url( array $args = array() ): string {
-		return add_query_arg(
-			array_merge(
-				array(
-					'page' => 'f2000cs-marketplaces',
-					'tab'  => 'prom',
-					'view' => 'prosale',
-				),
-				$args
-			),
-			admin_url( 'admin.php' )
-		);
+		return Prom_Api::panel_url( $args, 'prosale' );
 	}
 
 	/**
@@ -702,11 +640,20 @@ class Prom_Category_Sync {
 	}
 
 	/**
-	 * Settings screen, rendered inside the Marketplaces page.
+	 * The old screen of its own: now the «Prom API» screen, which shows this section.
 	 *
 	 * @return void
 	 */
 	public static function render_panel(): void {
+		Prom_Api::render_panel();
+	}
+
+	/**
+	 * Section «Категорії ProSale» of the «Prom API» screen.
+	 *
+	 * @return void
+	 */
+	public static function render_section(): void {
 		if ( ! current_user_can( 'manage_options' ) ) {
 			return;
 		}
@@ -719,50 +666,14 @@ class Prom_Category_Sync {
 			'daily'      => __( 'Раз на день', 'factorial2000-catalog-sync' ),
 			'weekly'     => __( 'Раз на тиждень', 'factorial2000-catalog-sync' ),
 		);
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only notice flag after a redirect.
-		$notice = isset( $_GET['f2000cs_notice'] ) ? sanitize_key( wp_unslash( $_GET['f2000cs_notice'] ) ) : '';
 		?>
 		<div class="f2000cs-prosale">
-			<p><a href="
-			<?php
-			echo esc_url(
-				add_query_arg(
-					array(
-						'page' => 'f2000cs-marketplaces',
-						'tab'  => 'prom',
-					),
-					admin_url( 'admin.php' )
-				)
-			);
-			?>
-						">&larr; <?php esc_html_e( 'Prom.ua', 'factorial2000-catalog-sync' ); ?></a></p>
-			<h2><?php esc_html_e( 'Категорії ProSale', 'factorial2000-catalog-sync' ); ?></h2>
-			<?php if ( 'saved' === $notice ) : ?>
-				<div class="notice notice-success is-dismissible"><p><?php esc_html_e( 'Збережено.', 'factorial2000-catalog-sync' ); ?></p></div>
-			<?php elseif ( 'continued' === $notice ) : ?>
-				<div class="notice notice-info is-dismissible"><p><?php esc_html_e( 'Синхронізацію запущено; решта товарів оновиться у фоні протягом кількох хвилин.', 'factorial2000-catalog-sync' ); ?></p></div>
-			<?php elseif ( 'ran' === $notice ) : ?>
-				<div class="notice notice-info is-dismissible"><p><?php esc_html_e( 'Синхронізацію виконано, результат нижче.', 'factorial2000-catalog-sync' ); ?></p></div>
-			<?php endif; ?>
+			<h3 id="prosale"><?php esc_html_e( 'Категорії ProSale', 'factorial2000-catalog-sync' ); ?></h3>
 			<p><?php esc_html_e( 'Плагін читає з Prom.ua API, у якій категорії маркетплейсу (ту, за якою рахується комісія ProSale) зараз стоїть кожен товар, і показує її в товарі в блоці «Prom.ua — категорія і характеристики». Вигрузку для Prom це не змінює.', 'factorial2000-catalog-sync' ); ?></p>
 			<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
 				<input type="hidden" name="action" value="f2000cs_prom_cat_sync_save">
 				<?php wp_nonce_field( 'f2000cs_prom_cat_sync_save', 'f2000cs_prom_cat_sync_nonce' ); ?>
 				<table class="form-table" role="presentation">
-					<tr>
-						<th scope="row"><label for="f2000cs-prom-api-token"><?php esc_html_e( 'API-ключ Prom', 'factorial2000-catalog-sync' ); ?></label></th>
-						<td>
-							<?php if ( self::token_from_constant() ) : ?>
-								<p><?php esc_html_e( 'Ключ задано в wp-config.php (F2000CS_PROM_API_TOKEN).', 'factorial2000-catalog-sync' ); ?></p>
-							<?php else : ?>
-								<input type="password" id="f2000cs-prom-api-token" name="f2000cs_prom_api_token" value="" class="regular-text" autocomplete="new-password" placeholder="<?php echo esc_attr( '' !== self::token() ? __( 'Ключ збережено — залиште порожнім, щоб не міняти', 'factorial2000-catalog-sync' ) : '' ); ?>">
-								<?php if ( '' !== self::token() ) : ?>
-									<label><input type="checkbox" name="f2000cs_prom_api_token_clear" value="1"> <?php esc_html_e( 'Видалити ключ', 'factorial2000-catalog-sync' ); ?></label>
-								<?php endif; ?>
-								<p class="description"><?php esc_html_e( 'Кабінет Prom → Налаштування → Керування API-токенами. Досить прав на читання товарів.', 'factorial2000-catalog-sync' ); ?></p>
-							<?php endif; ?>
-						</td>
-					</tr>
 					<tr>
 						<th scope="row"><?php esc_html_e( 'Завантажувати з Prom', 'factorial2000-catalog-sync' ); ?></th>
 						<td><label><input type="checkbox" name="f2000cs_prom_cat_sync_enabled" value="1" <?php checked( $settings['enabled'] ); ?>> <?php esc_html_e( 'Записувати поточну категорію Prom у кожен товар за розкладом', 'factorial2000-catalog-sync' ); ?></label></td>
@@ -808,7 +719,7 @@ class Prom_Category_Sync {
 			return;
 		}
 		?>
-		<h2><?php esc_html_e( 'Останній запуск', 'factorial2000-catalog-sync' ); ?></h2>
+		<h4><?php esc_html_e( 'Останній запуск', 'factorial2000-catalog-sync' ); ?></h4>
 		<p>
 			<?php
 			echo esc_html(
@@ -861,17 +772,6 @@ class Prom_Category_Sync {
 		}
 
 		check_admin_referer( 'f2000cs_prom_cat_sync_save', 'f2000cs_prom_cat_sync_nonce' );
-
-		if ( ! self::token_from_constant() ) {
-			if ( ! empty( $_POST['f2000cs_prom_api_token_clear'] ) ) {
-				self::save_token( '' );
-			} elseif ( isset( $_POST['f2000cs_prom_api_token'] ) ) {
-				$token = sanitize_text_field( wp_unslash( $_POST['f2000cs_prom_api_token'] ) );
-				if ( '' !== $token ) {
-					self::save_token( $token );
-				}
-			}
-		}
 
 		$frequency = isset( $_POST['f2000cs_prom_cat_sync_frequency'] ) ? sanitize_key( wp_unslash( $_POST['f2000cs_prom_cat_sync_frequency'] ) ) : 'daily';
 		self::save_settings( ! empty( $_POST['f2000cs_prom_cat_sync_enabled'] ), $frequency );

@@ -101,7 +101,9 @@ if ( function_exists( 'f2000cs_fs' ) ) {
 		require_once F2000CS_PATH . 'includes/marketplace/class-marketplace-job.php';
 		require_once F2000CS_PATH . 'includes/marketplace/class-marketplace-cli.php';
 		require_once F2000CS_PATH . 'includes/marketplace/class-marketplace-fields.php';
+		require_once F2000CS_PATH . 'includes/marketplace/class-prom-api.php';
 		require_once F2000CS_PATH . 'includes/marketplace/class-prom-category-sync.php';
+		require_once F2000CS_PATH . 'includes/marketplace/class-prom-id-fill.php';
 		require_once F2000CS_PATH . 'includes/marketplace/class-prom-cli.php';
 		require_once F2000CS_PATH . 'admin/prom-category-field.php';
 		require_once F2000CS_PATH . 'admin/class-prom-term-values-admin.php';
