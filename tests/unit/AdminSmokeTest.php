@@ -422,9 +422,21 @@ final class F2000CS_Unit_AdminSmokeTest extends F2000CS_Unit_TestCase {
 			}
 		);
 
-		$this->assertStringContainsString( 'data-category="30807"', $html );
-		$this->assertStringContainsString( 'data-prom="Стать"', $html );
-		$this->assertStringContainsString( 'pa_gender', $html );
+		// The page carries the stored mapping and the shared options; the table itself
+		// (thousands of rows) is built when the dialog is opened.
+		$this->assertStringContainsString( 'data-f2000cs-prom-lazy', $html );
+		$this->assertStringContainsString( '{&quot;30807&quot;:{&quot;Стать&quot;:&quot;pa_gender&quot;}}', $html );
+		$this->assertStringContainsString( '<template data-f2000cs-prom-options>', $html );
+		$this->assertStringNotContainsString( 'data-f2000cs-prom-row ', $html );
+
+		$rows = f2000cs_marketplace_prom_attribute_rows( array( '30807' ), array( '30807' => array( 'Стать' => 'pa_gender' ) ) );
+
+		$this->assertStringContainsString( 'data-category="30807"', $rows );
+		$this->assertStringContainsString( 'data-prom="Стать"', $rows );
+		$this->assertStringContainsString( 'data-recommended="1"', $rows );
+		$this->assertStringContainsString( 'data-prom="Колір"', $rows, 'Every characteristic, not only the recommended ones' );
+		$this->assertStringContainsString( '<option value="pa_gender"', $rows );
+		$this->assertLessThan( 4, substr_count( explode( 'data-prom="Сезон"', $rows )[0], '<option' ) - substr_count( explode( 'data-prom="Стать"', $rows )[0], '<option' ), 'A select carries only its own value, not every site attribute' );
 	}
 
 	public function test_fake_discount_row_is_conditional(): void {

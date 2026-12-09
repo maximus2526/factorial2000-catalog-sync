@@ -374,35 +374,6 @@ final class F2000CS_Unit_PromCategorySyncTest extends F2000CS_Unit_TestCase {
 	}
 
 	/**
-	 * The product box shows the stored category read-only.
-	 *
-	 * @return void
-	 */
-	public function test_meta_box_shows_category() {
-		update_post_meta( 9, Prom_Category_Sync::META_ID, '123' );
-		update_post_meta( 9, Prom_Category_Sync::META_NAME, 'Плитоноски' );
-		update_post_meta( 9, Prom_Category_Sync::META_PROM_ID, 777 );
-
-		$html = $this->capture(
-			static function () {
-				Prom_Category_Sync::render_meta_box( (object) array( 'ID' => 9 ) );
-			}
-		);
-
-		$this->assertStringContainsString( 'Плитоноски', $html );
-		$this->assertStringContainsString( '#123', $html );
-		$this->assertStringContainsString( 'cms/product/edit/777', $html );
-		$this->assertStringNotContainsString( '<input', $html );
-
-		$empty = $this->capture(
-			static function () {
-				Prom_Category_Sync::render_meta_box( (object) array( 'ID' => 10 ) );
-			}
-		);
-		$this->assertStringContainsString( 'Ще не завантажено', $empty );
-	}
-
-	/**
 	 * The settings screen lives in Marketplaces → Prom.ua.
 	 *
 	 * @return void

@@ -81,7 +81,7 @@ function f2000cs_uninstall_cleanup() {
 	delete_option( 'f2000cs_prom_cat_sync_last' );
 	delete_option( 'f2000cs_prom_cat_sync_state' );
 	delete_transient( 'f2000cs_prom_cat_sync_lock' );
-	foreach ( array( '_f2000cs_prom_current_category_id', '_f2000cs_prom_current_category_name', '_f2000cs_prom_product_id', '_f2000cs_prom_current_category_synced' ) as $f2000cs_meta_key ) {
+	foreach ( array( '_f2000cs_prom_current_category_id', '_f2000cs_prom_current_category_name', '_f2000cs_prom_product_id', '_f2000cs_prom_current_category_synced', '_f2000cs_prom_chars' ) as $f2000cs_meta_key ) {
 		delete_metadata( 'post', 0, $f2000cs_meta_key, '', true );
 	}
 

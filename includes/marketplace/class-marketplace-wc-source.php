@@ -266,6 +266,10 @@ class Marketplace_WC_Source implements Marketplace_Unit_Source {
 		// Set on the product, not on variations: the feed falls back to the parent row.
 		$row[ self::PROM_CATEGORY_COLUMN ] = $is_variation ? '' : (string) $product->get_meta( self::PROM_CATEGORY_META, true );
 
+		// «Характеристики Prom» typed on the product, and the attributes its variations differ by.
+		$row[ Prom_Characteristics::COLUMN ]      = $is_variation ? '' : (string) $product->get_meta( Prom_Characteristics::META, true );
+		$row[ Prom_Characteristics::AXES_COLUMN ] = $is_variation ? '' : $this->variation_axes( $product );
+
 		$i = 0;
 
 		foreach ( $attributes as $attr ) {
@@ -664,6 +668,26 @@ class Marketplace_WC_Source implements Marketplace_Unit_Source {
 		}
 
 		return $out;
+	}
+
+	/**
+	 * Names of the attributes a variable product's variations differ by, "|"-separated.
+	 *
+	 * @param \WC_Product $product Product.
+	 * @return string
+	 */
+	private function variation_axes( $product ): string {
+		$names = array();
+
+		foreach ( (array) $product->get_attributes() as $attribute ) {
+			if ( ! is_object( $attribute ) || ! method_exists( $attribute, 'get_variation' ) || ! $attribute->get_variation() ) {
+				continue;
+			}
+
+			$names[] = $attribute->is_taxonomy() ? (string) wc_attribute_label( $attribute->get_name() ) : (string) $attribute->get_name();
+		}
+
+		return implode( '|', $names );
 	}
 
 	/**

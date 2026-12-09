@@ -509,8 +509,8 @@ function f2000cs_marketplace_prom_attribute_summary( array $ids, array $map ): s
 	}
 
 	return sprintf(
-		/* translators: 1: selected categories, 2: categories with recommendations, 3: unique characteristics, 4: automatic matches, 5: manual mappings, 6: missing site attributes */
-		__( '%1$d категорій · %2$d з рекомендаціями · %3$d характеристик · %4$d авто · %5$d вручну · %6$d без відповідника', 'factorial2000-catalog-sync' ),
+		/* translators: 1: selected categories, 2: categories with characteristics, 3: unique characteristics, 4: automatic matches, 5: manual mappings, 6: missing site attributes */
+		__( '%1$d категорій · %2$d з характеристиками · %3$d характеристик · %4$d авто · %5$d вручну · %6$d без відповідника', 'factorial2000-catalog-sync' ),
 		count( $categories ),
 		$with,
 		count( $unique ),
@@ -521,7 +521,29 @@ function f2000cs_marketplace_prom_attribute_summary( array $ids, array $map ): s
 }
 
 /**
- * Select of site attributes for one recommended characteristic.
+ * Options of every global site attribute, shared by all the selects of the table.
+ *
+ * @return string
+ */
+function f2000cs_marketplace_prom_attribute_options(): string {
+	$html  = '<option value="">' . esc_html__( '— не вибрано —', 'factorial2000-catalog-sync' ) . '</option>';
+	$html .= '<optgroup label="' . esc_attr__( 'Глобальні атрибути', 'factorial2000-catalog-sync' ) . '">';
+
+	foreach ( Prom_Recommendations::site_attributes() as $key => $attr ) {
+		if ( 'global' === ( $attr['source'] ?? '' ) ) {
+			$html .= '<option value="' . esc_attr( $key ) . '">' . esc_html( (string) $attr['label'] ) . '</option>';
+		}
+	}
+
+	return $html . '</optgroup>';
+}
+
+/**
+ * Select of site attributes for one Prom characteristic.
+ *
+ * A category can have a hundred characteristics, so a select carries only its own
+ * value and the automatic match; the full list (f2000cs_marketplace_prom_attribute_options)
+ * is filled in when the select is opened.
  *
  * @param string $category_id Prom category id.
  * @param string $prom_name   Prom characteristic name.
@@ -530,34 +552,43 @@ function f2000cs_marketplace_prom_attribute_summary( array $ids, array $map ): s
  * @return string
  */
 function f2000cs_marketplace_prom_attribute_select( string $category_id, string $prom_name, string $selected, string $auto ): string {
-	$site    = Prom_Recommendations::site_attributes();
-	$in_list = isset( $site[ $selected ] );
-	$custom  = 0 === strpos( $selected, 'custom:' );
-	$html    = '<select class="f2000cs-mp-attr-select" data-category="' . esc_attr( $category_id ) . '" data-prom="' . esc_attr( $prom_name ) . '" data-auto="' . esc_attr( $auto ) . '">';
-	$html   .= '<option value="">' . esc_html__( '— не вибрано —', 'factorial2000-catalog-sync' ) . '</option>';
-	$html   .= '<optgroup label="' . esc_attr__( 'Глобальні атрибути', 'factorial2000-catalog-sync' ) . '">';
+	$site  = Prom_Recommendations::site_attributes();
+	$html  = '<select class="f2000cs-mp-attr-select" data-category="' . esc_attr( $category_id ) . '" data-prom="' . esc_attr( $prom_name ) . '" data-auto="' . esc_attr( $auto ) . '">';
+	$html .= '<option value="">' . esc_html__( '— не вибрано —', 'factorial2000-catalog-sync' ) . '</option>';
 
-	foreach ( $site as $key => $attr ) {
-		if ( 'global' !== ( $attr['source'] ?? '' ) ) {
-			continue;
+	foreach ( array_unique( array_filter( array( $selected, $auto ) ) ) as $key ) {
+		if ( isset( $site[ $key ] ) ) {
+			$label = (string) $site[ $key ]['label'];
+		} else {
+			$label = ( 0 === strpos( $key, 'custom:' ) ? substr( $key, 7 ) : $key ) . ' (кастомний)';
 		}
 
-		$html .= '<option value="' . esc_attr( $key ) . '" ' . selected( $selected, $key, false ) . '>' . esc_html( (string) $attr['label'] ) . '</option>';
+		$html .= '<option value="' . esc_attr( $key ) . '" ' . selected( $selected, $key, false ) . '>' . esc_html( $label ) . '</option>';
 	}
 
-	$html .= '</optgroup>';
+	return $html . '</select>';
+}
 
-	if ( '' !== $selected && ! $in_list ) {
-		$label = $custom ? substr( $selected, 7 ) : $selected;
+/**
+ * Type and unit of a Prom characteristic, for the table.
+ *
+ * @param array{type?:string,unit?:string} $attr Characteristic.
+ * @return string
+ */
+function f2000cs_marketplace_prom_attribute_kind( array $attr ): string {
+	$types = array(
+		'singleselect' => __( 'одне значення зі списку', 'factorial2000-catalog-sync' ),
+		'multiselect'  => __( 'кілька значень зі списку', 'factorial2000-catalog-sync' ),
+		'real'         => __( 'число', 'factorial2000-catalog-sync' ),
+		'integer'      => __( 'ціле число', 'factorial2000-catalog-sync' ),
+		'bool'         => __( 'так / ні', 'factorial2000-catalog-sync' ),
+		'free'         => __( 'текст', 'factorial2000-catalog-sync' ),
+	);
+	$type  = (string) ( $attr['type'] ?? '' );
+	$kind  = (string) ( $types[ $type ] ?? $type );
+	$unit  = (string) ( $attr['unit'] ?? '' );
 
-		$html .= '<optgroup label="' . esc_attr__( 'Кастомні атрибути', 'factorial2000-catalog-sync' ) . '">';
-		$html .= '<option value="' . esc_attr( $selected ) . '" selected>' . esc_html( $label . ' (кастомний)' ) . '</option>';
-		$html .= '</optgroup>';
-	}
-
-	$html .= '</select>';
-
-	return $html;
+	return trim( '' !== $unit ? $kind . ', ' . $unit : $kind, ', ' );
 }
 
 /**
@@ -595,7 +626,7 @@ function f2000cs_marketplace_prom_attribute_rows( array $ids, array $map ): stri
 		$html .= '</tr>';
 
 		if ( array() === $attrs ) {
-			$html .= '<tr class="f2000cs-prom-empty-row" data-f2000cs-prom-empty data-search="' . esc_attr( $search ) . '"><td></td><td colspan="3">' . esc_html__( 'Prom не має рекомендацій для цієї категорії.', 'factorial2000-catalog-sync' ) . '</td></tr>';
+			$html .= '<tr class="f2000cs-prom-empty-row" data-f2000cs-prom-empty data-search="' . esc_attr( $search ) . '"><td></td><td colspan="3">' . esc_html__( 'Характеристик цієї категорії немає в довіднику плагіна.', 'factorial2000-catalog-sync' ) . '</td></tr>';
 			continue;
 		}
 
@@ -616,12 +647,23 @@ function f2000cs_marketplace_prom_attribute_rows( array $ids, array $map ): stri
 				'none'   => __( 'Немає', 'factorial2000-catalog-sync' ),
 			);
 
-			$html .= '<tr class="f2000cs-prom-row" data-f2000cs-prom-row data-category="' . esc_attr( $category['id'] ) . '" data-prom="' . esc_attr( $attr['name'] ) . '" data-auto="' . esc_attr( $auto ) . '" data-status="' . esc_attr( $status ) . '" data-search="' . esc_attr( $row_search ) . '">';
+			$recommended = ! empty( $attr['recommended'] );
+			$kind        = f2000cs_marketplace_prom_attribute_kind( $attr );
+
+			$html .= '<tr class="f2000cs-prom-row" data-f2000cs-prom-row data-category="' . esc_attr( $category['id'] ) . '" data-prom="' . esc_attr( $attr['name'] ) . '" data-auto="' . esc_attr( $auto ) . '" data-status="' . esc_attr( $status ) . '" data-recommended="' . ( $recommended ? '1' : '0' ) . '" data-search="' . esc_attr( $row_search ) . '">';
 			$html .= '<td class="f2000cs-prom-cat"></td>';
 			$html .= '<td><strong>' . esc_html( $attr['name'] ) . '</strong>';
 
+			if ( $recommended ) {
+				$html .= ' <span class="f2000cs-prom-badge">' . esc_html__( 'рекомендована', 'factorial2000-catalog-sync' ) . '</span>';
+			}
+
 			if ( '' !== $attr['name_ru'] && $attr['name_ru'] !== $attr['name'] ) {
 				$html .= '<br><small>' . esc_html( $attr['name_ru'] ) . '</small>';
+			}
+
+			if ( '' !== $kind ) {
+				$html .= '<br><small class="f2000cs-prom-kind">' . esc_html( $kind ) . '</small>';
 			}
 
 			$html .= '</td>';
@@ -661,11 +703,12 @@ function f2000cs_marketplace_render_prom_attribute_map( string $key, array $fiel
 			<button type="button" class="button-link f2000cs-modal__close" data-f2000cs-close aria-label="<?php esc_attr_e( 'Закрити', 'factorial2000-catalog-sync' ); ?>">&times;</button>
 		</div>
 		<div class="f2000cs-modal__body">
-			<p><?php esc_html_e( 'Prom рекомендує для кожної категорії 2–4 характеристики. Вони впливають на фільтри каталогу. Ми зіставили назви з атрибутами сайту — перевірте мапінг. У фід піде назва Prom, значення братимуться з атрибутів товару.', 'factorial2000-catalog-sync' ); ?></p>
+			<p><?php esc_html_e( 'Тут усі характеристики кожної категорії з довідника Prom; 2–4 рекомендовані Prom стоять першими. Вони впливають на фільтри каталогу. Ми зіставили назви з атрибутами сайту — перевірте мапінг. У фід піде назва Prom, значення братимуться з атрибутів товару.', 'factorial2000-catalog-sync' ); ?></p>
 			<p class="description"><?php esc_html_e( 'Рекомендації не обов’язкові, але заповнені характеристики дають більше трафіку. Щоб значення потрапили у фільтри Prom, вони мають збігатися з довідником характеристик категорії. Атрибута немає на сайті? Створіть його в WooCommerce або залиште поле порожнім.', 'factorial2000-catalog-sync' ); ?></p>
 			<div class="f2000cs-prom-toolbar">
 				<input type="search" class="f2000cs-prom-search" placeholder="<?php esc_attr_e( 'Пошук категорії або характеристики', 'factorial2000-catalog-sync' ); ?>">
 				<label><input type="checkbox" class="f2000cs-prom-only-empty"> <?php esc_html_e( 'Тільки незаповнені', 'factorial2000-catalog-sync' ); ?></label>
+				<label><input type="checkbox" class="f2000cs-prom-only-recommended"> <?php esc_html_e( 'Тільки рекомендовані', 'factorial2000-catalog-sync' ); ?></label>
 				<button type="button" class="button f2000cs-prom-auto"><?php esc_html_e( 'Підібрати автоматично', 'factorial2000-catalog-sync' ); ?></button>
 				<span class="f2000cs-prom-summary" data-f2000cs-prom-summary><?php echo esc_html( $summary ); ?></span>
 			</div>
@@ -679,8 +722,10 @@ function f2000cs_marketplace_render_prom_attribute_map( string $key, array $fiel
 							<th><?php esc_html_e( 'Статус', 'factorial2000-catalog-sync' ); ?></th>
 						</tr>
 					</thead>
-					<tbody data-f2000cs-prom-rows><?php echo f2000cs_marketplace_prom_attribute_rows( $ids, $map ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped in the helper. ?></tbody>
+					<?php // The table can have thousands of rows: it is built when the dialog is first opened. ?>
+					<tbody data-f2000cs-prom-rows data-f2000cs-prom-lazy><tr><td colspan="4" class="f2000cs-prom-empty"><?php esc_html_e( 'Завантажуємо характеристики…', 'factorial2000-catalog-sync' ); ?></td></tr></tbody>
 				</table>
+				<template data-f2000cs-prom-options><?php echo f2000cs_marketplace_prom_attribute_options(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped in the helper. ?></template>
 			</div>
 		</div>
 		<div class="f2000cs-modal__foot">
@@ -1008,7 +1053,7 @@ function f2000cs_marketplaces_page() {
 						<th scope="row"><?php esc_html_e( 'Категорії ProSale', 'factorial2000-catalog-sync' ); ?></th>
 						<td>
 							<p><?php echo esc_html( Prom_Category_Sync::summary() ); ?></p>
-							<p class="description"><?php esc_html_e( 'Поточна категорія кожного товару на Prom (за нею рахується комісія ProSale) — завантажується з Prom API у блок «Категорія ProSale» товару.', 'factorial2000-catalog-sync' ); ?></p>
+							<p class="description"><?php esc_html_e( 'Поточна категорія кожного товару на Prom (за нею рахується комісія ProSale) — завантажується з Prom API і видно в товарі, у блоці «Prom.ua — категорія і характеристики».', 'factorial2000-catalog-sync' ); ?></p>
 							<p><a class="button" href="<?php echo esc_url( Prom_Category_Sync::panel_url() ); ?>"><?php esc_html_e( 'Налаштувати', 'factorial2000-catalog-sync' ); ?></a></p>
 						</td>
 					</tr>

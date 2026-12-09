@@ -189,6 +189,21 @@
 	margin-left: 6px;
 }
 
+.f2000cs-marketplaces .f2000cs-prom-badge {
+	background: var(--f2000cs-bg-light);
+	border-radius: 3px;
+	color: var(--f2000cs-blue);
+	font-size: 11px;
+	font-weight: 400;
+	margin-left: 4px;
+	padding: 1px 6px;
+	white-space: nowrap;
+}
+
+.f2000cs-marketplaces .f2000cs-prom-kind {
+	color: var(--f2000cs-text-muted);
+}
+
 .f2000cs-marketplaces .f2000cs-prom-status {
 	display: inline-block;
 	padding: 2px 7px;

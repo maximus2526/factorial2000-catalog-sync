@@ -31,60 +31,143 @@ class Prom_Values {
 	/**
 	 * All rows: category_id => list of values.
 	 *
+	 * The full list takes tens of megabytes; code that needs one category reads it
+	 * with rows().
+	 *
 	 * @return array<string, array<int, array{value_id:string,attribute_id:string,attribute_uk:string,attribute_ru:string,value_uk:string,value_ru:string}>>
 	 */
 	public static function all(): array {
-		static $data = null;
+		$data = array();
 
-		if ( null !== $data ) {
-			return $data;
+		foreach ( self::lines() as $line ) {
+			$row = self::parse_line( $line );
+
+			if ( null !== $row ) {
+				$data[ $row['category_id'] ][] = $row['value'];
+			}
 		}
 
-		$data = array();
+		return $data;
+	}
+
+	/**
+	 * Values of one category.
+	 *
+	 * The file is grouped by category, so only that block is parsed.
+	 *
+	 * @param string|int $category_id Prom category id.
+	 * @return array<int, array{value_id:string,attribute_id:string,attribute_uk:string,attribute_ru:string,value_uk:string,value_ru:string}>
+	 */
+	public static function rows( $category_id ): array {
+		static $cache = array();
+
+		$category_id = Prom_Categories::sanitize_id( $category_id );
+		$file        = self::file();
+
+		if ( '' === $category_id ) {
+			return array();
+		}
+
+		if ( isset( $cache[ $file ][ $category_id ] ) ) {
+			return $cache[ $file ][ $category_id ];
+		}
+
+		$prefix = $category_id . "\t";
+		$rows   = array();
+
+		foreach ( self::lines() as $line ) {
+			if ( 0 !== strncmp( $line, $prefix, strlen( $prefix ) ) ) {
+				if ( $rows ) {
+					break;
+				}
+
+				continue;
+			}
+
+			$row = self::parse_line( $line );
+
+			if ( null !== $row ) {
+				$rows[] = $row['value'];
+			}
+		}
+
+		$cache[ $file ][ $category_id ] = $rows;
+
+		return $rows;
+	}
+
+	/**
+	 * Lines of the value file, read one at a time.
+	 *
+	 * @return \Generator<int,string>
+	 */
+	private static function lines(): \Generator {
 		$file = self::file();
 
 		if ( ! is_readable( $file ) ) {
-			return $data;
+			return;
 		}
 
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file -- Bundled read-only data file.
-		foreach ( (array) file( $file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES ) as $line ) {
-			if ( '' === $line || '#' === $line[0] ) {
-				continue;
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Bundled read-only data file.
+		$handle = fopen( $file, 'rb' );
+
+		if ( false === $handle ) {
+			return;
+		}
+
+		try {
+			while ( false !== ( $line = fgets( $handle ) ) ) { // phpcs:ignore Generic.CodeAnalysis.AssignmentInCondition.FoundInWhileCondition -- Streaming read.
+				$line = rtrim( $line, "\r\n" );
+
+				if ( '' !== $line && '#' !== $line[0] ) {
+					yield $line;
+				}
 			}
+		} finally {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Bundled read-only data file.
+			fclose( $handle );
+		}
+	}
 
-			$parts = explode( "\t", $line );
+	/**
+	 * One value row of the file.
+	 *
+	 * @param string $line Tab-separated line.
+	 * @return array{category_id:string,value:array{value_id:string,attribute_id:string,attribute_uk:string,attribute_ru:string,value_uk:string,value_ru:string}}|null
+	 */
+	private static function parse_line( string $line ): ?array {
+		$parts = explode( "\t", $line );
 
-			if ( count( $parts ) < 7 ) {
-				continue;
-			}
+		if ( count( $parts ) < 7 ) {
+			return null;
+		}
 
-			// Values come from a scraped list; a stray carriage return would reach
-			// the Prom feed and break the official value match. Normalise it here.
-			$parts = array_map(
-				static function ( $part ) {
-					return trim( str_replace( "\r", ' ', (string) $part ) );
-				},
-				$parts
-			);
+		// Values come from a scraped list; a stray carriage return would reach
+		// the Prom feed and break the official value match. Normalise it here.
+		$parts = array_map(
+			static function ( $part ) {
+				return trim( str_replace( "\r", ' ', (string) $part ) );
+			},
+			$parts
+		);
 
-			list( $category_id, $attribute_id, $attribute_uk, $attribute_ru, $value_id, $value_uk, $value_ru ) = $parts;
+		list( $category_id, $attribute_id, $attribute_uk, $attribute_ru, $value_id, $value_uk, $value_ru ) = $parts;
 
-			if ( '' === $category_id || '' === $value_id || ( '' === $value_uk && '' === $value_ru ) ) {
-				continue;
-			}
+		if ( '' === $category_id || '' === $value_id || ( '' === $value_uk && '' === $value_ru ) ) {
+			return null;
+		}
 
-			$data[ $category_id ][] = array(
+		return array(
+			'category_id' => $category_id,
+			'value'       => array(
 				'value_id'     => $value_id,
 				'attribute_id' => $attribute_id,
 				'attribute_uk' => $attribute_uk,
 				'attribute_ru' => $attribute_ru,
 				'value_uk'     => $value_uk,
 				'value_ru'     => $value_ru,
-			);
-		}
-
-		return $data;
+			),
+		);
 	}
 
 	/**
@@ -107,15 +190,15 @@ class Prom_Values {
 			return null;
 		}
 
-		$data = self::all();
+		$rows = self::rows( $category_id );
 
-		if ( ! isset( $data[ $category_id ] ) ) {
+		if ( array() === $rows ) {
 			return null;
 		}
 
 		$known = false;
 
-		foreach ( $data[ $category_id ] as $row ) {
+		foreach ( $rows as $row ) {
 			if ( self::same( $row['attribute_uk'], $attribute ) || self::same( $row['attribute_ru'], $attribute ) ) {
 				$known = true;
 
@@ -155,7 +238,7 @@ class Prom_Values {
 			return array();
 		}
 
-		$rows = self::all()[ $category_id ] ?? array();
+		$rows = self::rows( $category_id );
 		$out  = array();
 
 		foreach ( $rows as $row ) {

@@ -1150,6 +1150,7 @@ class Prom_Feed extends Marketplace_Feed {
 		}
 
 		$params = Prom_Recommendations::apply_params( $params, $portal, $settings, $row, $parent_row );
+		$params = Prom_Characteristics::apply_overrides( $params, $portal, $settings, $row, $parent_row );
 
 		$seen = array();
 

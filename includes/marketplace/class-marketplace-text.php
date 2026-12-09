@@ -32,6 +32,20 @@ class Marketplace_Text {
 	}
 
 	/**
+	 * JSON with Cyrillic kept as is: wp_json_encode(), or json_encode() outside WordPress.
+	 *
+	 * @param mixed $value Value.
+	 * @param int   $flags Extra json_encode() flags.
+	 * @return string '' when the value cannot be encoded.
+	 */
+	public static function json( $value, int $flags = 0 ): string {
+		$flags |= JSON_UNESCAPED_UNICODE;
+		$json   = function_exists( 'wp_json_encode' ) ? wp_json_encode( $value, $flags ) : json_encode( $value, $flags ); // phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Fallback for unit tests without WordPress.
+
+		return is_string( $json ) ? $json : '';
+	}
+
+	/**
 	 * Unicode lower-casing (Python str.lower()).
 	 *
 	 * @param string $value Text.

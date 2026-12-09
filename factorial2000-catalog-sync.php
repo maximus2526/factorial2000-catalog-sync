@@ -12,7 +12,7 @@
  * License URI:       https://www.gnu.org/licenses/gpl-2.0.html
  * Text Domain:       factorial2000-catalog-sync
  *
- * @fs_premium_only /includes/pro-features.php, /admin/pro-settings.php, /includes/class-image-processor.php, /includes/class-buy-on-prom.php, /assets/css/buy-on-prom.css, /includes/class-xml-editor.php, /includes/class-xml-export-filter.php, /includes/trait-xml-rebuilder.php, /includes/parsers/class-fields-updater.php, /includes/parsers/class-missing-offers-importer.php, /admin/xml-editor.php, /admin/images-settings.php, /admin/page-export.php, /assets/js/admin-xml-editor.js, /includes/marketplace/, /admin/page-marketplaces.php, /assets/js/admin-marketplaces.js, /assets/css/admin-marketplaces.css, /admin/prom-category-field.php, /admin/class-prom-term-values-admin.php, /assets/js/admin-prom-category.js, /assets/css/admin-prom-category.css, /assets/css/admin-export.css, /assets/js/admin-prom-term-values.js
+ * @fs_premium_only /includes/pro-features.php, /admin/pro-settings.php, /includes/class-image-processor.php, /includes/class-buy-on-prom.php, /assets/css/buy-on-prom.css, /includes/class-xml-editor.php, /includes/class-xml-export-filter.php, /includes/trait-xml-rebuilder.php, /includes/parsers/class-fields-updater.php, /includes/parsers/class-missing-offers-importer.php, /admin/xml-editor.php, /admin/images-settings.php, /admin/page-export.php, /assets/js/admin-xml-editor.js, /includes/marketplace/, /admin/page-marketplaces.php, /assets/js/admin-marketplaces.js, /assets/css/admin-marketplaces.css, /admin/prom-category-field.php, /admin/class-prom-term-values-admin.php, /admin/class-prom-characteristics-admin.php, /assets/js/admin-prom-characteristics.js, /assets/css/admin-prom-characteristics.css, /assets/js/admin-prom-category.js, /assets/css/admin-prom-category.css, /assets/css/admin-export.css, /assets/js/admin-prom-term-values.js
  */
 
 defined( 'ABSPATH' ) || exit;
@@ -88,6 +88,7 @@ if ( function_exists( 'f2000cs_fs' ) ) {
 		require_once F2000CS_PATH . 'includes/marketplace/class-prom-categories.php';
 		require_once F2000CS_PATH . 'includes/marketplace/class-prom-values.php';
 		require_once F2000CS_PATH . 'includes/marketplace/class-prom-recommendations.php';
+		require_once F2000CS_PATH . 'includes/marketplace/class-prom-characteristics.php';
 		require_once F2000CS_PATH . 'includes/marketplace/class-prom-term-values.php';
 		require_once F2000CS_PATH . 'includes/marketplace/class-prom-feed.php';
 		require_once F2000CS_PATH . 'includes/marketplace/class-google-merchant-feed.php';
@@ -104,6 +105,7 @@ if ( function_exists( 'f2000cs_fs' ) ) {
 		require_once F2000CS_PATH . 'includes/marketplace/class-prom-cli.php';
 		require_once F2000CS_PATH . 'admin/prom-category-field.php';
 		require_once F2000CS_PATH . 'admin/class-prom-term-values-admin.php';
+		require_once F2000CS_PATH . 'admin/class-prom-characteristics-admin.php';
 		require_once F2000CS_PATH . 'admin/page-marketplaces.php';
 		\F2000CS\Prom_Term_Values_Admin::init();
 		\F2000CS\Marketplace_Fields::init();

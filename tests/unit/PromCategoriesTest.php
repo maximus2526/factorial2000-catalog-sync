@@ -395,36 +395,4 @@ final class F2000CS_Unit_PromCategoriesTest extends F2000CS_Unit_TestCase {
 			$this->assertFalse( $e->success, 'Users who cannot edit products get nothing' );
 		}
 	}
-
-	/**
-	 * The product box saves digits, clears an empty value and ignores requests without a nonce.
-	 *
-	 * @return void
-	 */
-	public function test_product_box_save(): void {
-		$key = Marketplace_WC_Source::PROM_CATEGORY_META;
-
-		$_POST = array(
-			'f2000cs_prom_category_nonce' => 'n',
-			'f2000cs_prom_category_id'    => ' 31302 ',
-		);
-		f2000cs_prom_category_save( 7 );
-		$this->assertSame( '31302', get_post_meta( 7, $key, true ) );
-
-		$_POST['f2000cs_prom_category_id'] = '';
-		f2000cs_prom_category_save( 7 );
-		$this->assertSame( '', (string) get_post_meta( 7, $key, true ) );
-
-		$_POST = array( 'f2000cs_prom_category_id' => '29' );
-		f2000cs_prom_category_save( 7 );
-		$this->assertSame( '', (string) get_post_meta( 7, $key, true ), 'No nonce, no save (e.g. quick edit)' );
-
-		F2000CS_Test_State::$nonce_valid = false;
-		$_POST                           = array(
-			'f2000cs_prom_category_nonce' => 'n',
-			'f2000cs_prom_category_id'    => '29',
-		);
-		f2000cs_prom_category_save( 7 );
-		$this->assertSame( '', (string) get_post_meta( 7, $key, true ) );
-	}
 }

@@ -154,9 +154,7 @@ class Prom_Term_Values_Admin {
 			return;
 		}
 
-		if ( ! wp_script_is( 'selectWoo', 'registered' ) && defined( 'WC_PLUGIN_FILE' ) ) {
-			wp_register_script( 'selectWoo', plugins_url( 'assets/js/selectWoo/selectWoo.full.min.js', WC_PLUGIN_FILE ), array( 'jquery' ), '1.0.6', true );
-		}
+		f2000cs_register_selectwoo();
 
 		wp_enqueue_script(
 			'f2000cs-admin-prom-term-values',

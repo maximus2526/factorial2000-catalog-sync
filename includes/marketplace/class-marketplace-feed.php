@@ -933,6 +933,6 @@ abstract class Marketplace_Feed {
 			}
 		}
 
-		return $rules ? (string) ( function_exists( 'wp_json_encode' ) ? wp_json_encode( $rules, JSON_UNESCAPED_UNICODE ) : json_encode( $rules, JSON_UNESCAPED_UNICODE ) ) : ''; // phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- fallback outside WordPress (tests).
+		return $rules ? Marketplace_Text::json( $rules ) : '';
 	}
 }

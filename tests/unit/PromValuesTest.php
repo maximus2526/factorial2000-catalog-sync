@@ -54,6 +54,20 @@ final class F2000CS_Unit_PromValuesTest extends F2000CS_Unit_TestCase {
 	}
 
 	/**
+	 * One category is read on its own, the same as in the full list.
+	 *
+	 * @return void
+	 */
+	public function test_rows_reads_one_category() {
+		$all = Prom_Values::all();
+
+		$this->assertSame( $all['30807'], Prom_Values::rows( '30807' ) );
+		$this->assertSame( $all['301010'], Prom_Values::rows( 301010 ) );
+		$this->assertSame( array(), Prom_Values::rows( '999999' ) );
+		$this->assertSame( array(), Prom_Values::rows( 'abc' ) );
+	}
+
+	/**
 	 * The bundled list must not push control characters into a feed.
 	 *
 	 * @return void

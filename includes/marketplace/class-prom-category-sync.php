@@ -74,7 +74,6 @@ class Prom_Category_Sync {
 		add_action( self::CONT_HOOK, array( __CLASS__, 'cron_continue' ) );
 		add_action( 'admin_init', array( __CLASS__, 'sync_schedule' ) );
 		add_action( 'admin_post_f2000cs_prom_cat_sync_save', array( __CLASS__, 'handle_save' ) );
-		add_action( 'add_meta_boxes_product', array( __CLASS__, 'add_meta_box' ) );
 	}
 
 	/**
@@ -745,7 +744,7 @@ class Prom_Category_Sync {
 			<?php elseif ( 'ran' === $notice ) : ?>
 				<div class="notice notice-info is-dismissible"><p><?php esc_html_e( 'Синхронізацію виконано, результат нижче.', 'factorial2000-catalog-sync' ); ?></p></div>
 			<?php endif; ?>
-			<p><?php esc_html_e( 'Плагін читає з Prom.ua API, у якій категорії маркетплейсу (ту, за якою рахується комісія ProSale) зараз стоїть кожен товар, і показує її в товарі в блоці «Категорія ProSale». Вигрузку для Prom це не змінює.', 'factorial2000-catalog-sync' ); ?></p>
+			<p><?php esc_html_e( 'Плагін читає з Prom.ua API, у якій категорії маркетплейсу (ту, за якою рахується комісія ProSale) зараз стоїть кожен товар, і показує її в товарі в блоці «Prom.ua — категорія і характеристики». Вигрузку для Prom це не змінює.', 'factorial2000-catalog-sync' ); ?></p>
 			<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
 				<input type="hidden" name="action" value="f2000cs_prom_cat_sync_save">
 				<?php wp_nonce_field( 'f2000cs_prom_cat_sync_save', 'f2000cs_prom_cat_sync_nonce' ); ?>
@@ -766,7 +765,7 @@ class Prom_Category_Sync {
 					</tr>
 					<tr>
 						<th scope="row"><?php esc_html_e( 'Завантажувати з Prom', 'factorial2000-catalog-sync' ); ?></th>
-						<td><label><input type="checkbox" name="f2000cs_prom_cat_sync_enabled" value="1" <?php checked( $settings['enabled'] ); ?>> <?php esc_html_e( 'Записувати поточну категорію Prom у поле «Категорія ProSale» кожного товару за розкладом', 'factorial2000-catalog-sync' ); ?></label></td>
+						<td><label><input type="checkbox" name="f2000cs_prom_cat_sync_enabled" value="1" <?php checked( $settings['enabled'] ); ?>> <?php esc_html_e( 'Записувати поточну категорію Prom у кожен товар за розкладом', 'factorial2000-catalog-sync' ); ?></label></td>
 					</tr>
 					<tr>
 						<th scope="row"><label for="f2000cs-prom-cat-sync-frequency"><?php esc_html_e( 'Як часто', 'factorial2000-catalog-sync' ); ?></label></th>
@@ -887,61 +886,6 @@ class Prom_Category_Sync {
 
 		wp_safe_redirect( self::panel_url( array( 'f2000cs_notice' => $notice ) ) );
 		exit;
-	}
-
-	/**
-	 * «Категорія ProSale» box in the product editor.
-	 *
-	 * @return void
-	 */
-	public static function add_meta_box(): void {
-		if ( function_exists( 'f2000cs_is_pro' ) && ! f2000cs_is_pro() ) {
-			return;
-		}
-
-		add_meta_box(
-			'f2000cs-prosale-category',
-			__( 'Категорія ProSale', 'factorial2000-catalog-sync' ),
-			array( __CLASS__, 'render_meta_box' ),
-			'product',
-			'side',
-			'default'
-		);
-	}
-
-	/**
-	 * Box content: read-only, filled by the sync.
-	 *
-	 * @param \WP_Post $post Product post.
-	 * @return void
-	 */
-	public static function render_meta_box( $post ): void {
-		$post_id = (int) $post->ID;
-		$cat_id  = (string) get_post_meta( $post_id, self::META_ID, true );
-		$name    = (string) get_post_meta( $post_id, self::META_NAME, true );
-		$prom_id = (int) get_post_meta( $post_id, self::META_PROM_ID, true );
-		$synced  = (int) get_post_meta( $post_id, self::META_SYNCED, true );
-
-		if ( '' === $cat_id ) {
-			echo '<p>' . esc_html__( 'Ще не завантажено з Prom.', 'factorial2000-catalog-sync' ) . '</p>';
-		} else {
-			echo '<p><strong>' . esc_html( '' !== $name ? $name : '—' ) . '</strong> <code>#' . esc_html( $cat_id ) . '</code></p>';
-
-			if ( $prom_id > 0 ) {
-				echo '<p>' . esc_html__( 'Товар на Prom:', 'factorial2000-catalog-sync' ) . ' <a href="' . esc_url( 'https://my.prom.ua/cms/product/edit/' . $prom_id ) . '" target="_blank" rel="noopener noreferrer">#' . (int) $prom_id . '</a></p>';
-			}
-
-			if ( $synced > 0 ) {
-				/* translators: %s: date and time */
-				echo '<p class="description">' . esc_html( sprintf( __( 'Оновлено: %s', 'factorial2000-catalog-sync' ), wp_date( 'Y-m-d H:i', $synced ) ) ) . '</p>';
-			}
-		}
-
-		echo '<p class="description">' . esc_html__( 'Категорія маркетплейсу, у якій товар зараз стоїть на Prom (за нею рахується комісія ProSale). Лише для перегляду; категорію для вигрузки задає блок «Prom.ua».', 'factorial2000-catalog-sync' ) . '</p>';
-
-		if ( current_user_can( 'manage_options' ) ) {
-			echo '<p><a href="' . esc_url( self::panel_url() ) . '">' . esc_html__( 'Налаштування синхронізації', 'factorial2000-catalog-sync' ) . '</a></p>';
-		}
 	}
 }
 

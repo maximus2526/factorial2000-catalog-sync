@@ -248,3 +248,14 @@ function f2000cs_enqueue_admin_assets( $_hook_suffix ) {
 	}
 }
 add_action( 'admin_enqueue_scripts', 'f2000cs_enqueue_admin_assets' );
+
+/**
+ * Register selectWoo, which ships with WooCommerce, on screens where WooCommerce did not.
+ *
+ * @return void
+ */
+function f2000cs_register_selectwoo() {
+	if ( ! wp_script_is( 'selectWoo', 'registered' ) && defined( 'WC_PLUGIN_FILE' ) ) {
+		wp_register_script( 'selectWoo', plugins_url( 'assets/js/selectWoo/selectWoo.full.min.js', WC_PLUGIN_FILE ), array( 'jquery' ), '1.0.6', true );
+	}
+}

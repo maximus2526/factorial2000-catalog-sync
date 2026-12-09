@@ -66,19 +66,55 @@ final class F2000CS_Unit_PromRecommendationsTest extends F2000CS_Unit_TestCase {
 	}
 
 	/**
-	 * Selected categories keep their Prom paths and up to four attributes.
+	 * A category lists Prom's recommended characteristics first, then every other one
+	 * from the cabinet export, each once, with its type and unit.
 	 *
 	 * @return void
 	 */
 	public function test_selected_categories_have_recommended_attributes() {
 		$categories = Prom_Recommendations::categories( array( '30807', '999999' ) );
+		$attrs      = $categories['30807']['attrs'];
+		$names      = array_column( $attrs, 'name' );
 
-		$this->assertArrayHasKey( '30807', $categories );
-		$this->assertCount( 3, $categories['30807']['attrs'] );
-		$this->assertSame( 'Стать', $categories['30807']['attrs'][0]['name'] );
-		$this->assertSame( 'Пол', $categories['30807']['attrs'][0]['name_ru'] );
+		$this->assertSame( array( 'Стать', 'Сезон', 'Вид виробу' ), array_slice( $names, 0, 3 ) );
+		$this->assertSame( array( true, true, true ), array_slice( array_column( $attrs, 'recommended' ), 0, 3 ) );
+		$this->assertSame( 'Пол', $attrs[0]['name_ru'] );
+		$this->assertSame( 'singleselect', $attrs[0]['type'], 'A recommended one takes its type from the full list' );
+		$this->assertCount( 14, $attrs, 'All 14 characteristics of the category' );
+		$this->assertSame( $names, array_values( array_unique( $names ) ), 'Each characteristic once' );
+
+		$colour = $attrs[ array_search( 'Колір', $names, true ) ];
+
+		$this->assertFalse( $colour['recommended'] );
+		$this->assertSame( 'Цвет', $colour['name_ru'] );
+
 		$this->assertArrayHasKey( '999999', $categories );
 		$this->assertSame( array(), $categories['999999']['attrs'] );
+	}
+
+	/**
+	 * A category Prom gives no recommendations for still has its characteristics.
+	 *
+	 * @return void
+	 */
+	public function test_category_without_recommendations_has_every_characteristic() {
+		$this->assertNull( Prom_Recommendations::category( '513' ) );
+
+		$attrs = Prom_Recommendations::categories( array( '513' ) )['513']['attrs'];
+
+		$this->assertCount( 27, $attrs );
+		$this->assertSame( array( false ), array_values( array_unique( array_column( $attrs, 'recommended' ) ) ) );
+
+		$weight = array_values(
+			array_filter(
+				Prom_Recommendations::category_attributes( '29' ),
+				static function ( $attr ) {
+					return 'Вага' === $attr['name'];
+				}
+			)
+		);
+
+		$this->assertSame( array( 'id' => '5', 'name' => 'Вага', 'name_ru' => 'Вес', 'type' => 'real', 'unit' => 'кг' ), $weight[0] );
 	}
 
 	/**

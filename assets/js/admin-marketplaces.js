@@ -257,10 +257,15 @@
 		return map;
 	}
 
+	// The table arrives on first open: until then the stored mapping stays as it is.
+	function promAttributeLoaded($dialog) {
+		return !$dialog.find('[data-f2000cs-prom-rows]').is('[data-f2000cs-prom-lazy]');
+	}
+
 	function promAttributeSync($dialog) {
 		var $input = $dialog.closest('form').find('[data-f2000cs-prom-map]');
 
-		if ($input.length) {
+		if ($input.length && promAttributeLoaded($dialog)) {
 			$input.val(JSON.stringify(promAttributeMap($dialog)));
 		}
 	}
@@ -295,28 +300,62 @@
 			.text((i18n[status] || status));
 	}
 
-	function promAttributeInit($dialog) {
-		if ($.fn.selectWoo) {
-			$dialog.find('select.f2000cs-mp-attr-select').each(function () {
-				var $select = $(this);
+	// A select arrives with only its own value and the automatic match: a category
+	// can have a hundred characteristics. The full list is filled in on first use.
+	function promAttributeEnhance($select, $dialog) {
+		if ($select.data('f2000cs-full')) {
+			return false;
+		}
 
-				if ($select.data('select2')) {
-					return;
+		var value = String($select.val() || '');
+		var $current = $select.find('option').filter(function () {
+			return this.value !== '' && this.value === value;
+		}).clone();
+		var template = $dialog.find('template[data-f2000cs-prom-options]')[0];
+
+		$select.data('f2000cs-full', true);
+
+		if (template) {
+			$select.html(template.innerHTML);
+		}
+
+		if (value !== '' && !$select.find('option').filter(function () { return this.value === value; }).length) {
+			$select.append($current);
+		}
+
+		$select.val(value);
+
+		if ($.fn.selectWoo && !$select.data('select2')) {
+			$select.selectWoo({
+				width: '100%',
+				allowClear: true,
+				dropdownParent: $dialog,
+				placeholder: $select.data('placeholder') || 'Наш атрибут',
+				tags: true,
+				createTag: function (params) {
+					var term = $.trim(params.term);
+
+					return term === '' ? null : { id: 'custom:' + term, text: term + ' (кастомний)' };
 				}
-
-				$select.selectWoo({
-					width: '100%',
-					allowClear: true,
-					dropdownParent: $dialog,
-					placeholder: $select.data('placeholder') || 'Наш атрибут',
-					tags: true,
-					createTag: function (params) {
-						var term = $.trim(params.term);
-
-						return term === '' ? null : { id: 'custom:' + term, text: term + ' (кастомний)' };
-					}
-				});
 			});
+
+			return true;
+		}
+
+		return false;
+	}
+
+	function promAttributeInit($dialog) {
+		$dialog.off('mousedown.f2000cs focusin.f2000cs', 'select.f2000cs-mp-attr-select').on('mousedown.f2000cs focusin.f2000cs', 'select.f2000cs-mp-attr-select', function (event) {
+			var $select = $(this);
+
+			if (promAttributeEnhance($select, $dialog)) {
+				event.preventDefault();
+				$select.selectWoo('open');
+			}
+		});
+
+		if ($.fn.selectWoo) {
 
 			$dialog.off('select2:open.f2000cs').on('select2:open.f2000cs', 'select.f2000cs-mp-attr-select', function () {
 				var $select = $(this);
@@ -370,6 +409,7 @@
 	function promAttributeFilter($dialog) {
 		var q = $.trim(String($dialog.find('.f2000cs-prom-search').val() || '')).toLowerCase();
 		var onlyEmpty = $dialog.find('.f2000cs-prom-only-empty').prop('checked');
+		var onlyRecommended = $dialog.find('.f2000cs-prom-only-recommended').prop('checked');
 
 		$dialog.find('[data-f2000cs-prom-group]').each(function () {
 			var $group = $(this);
@@ -382,25 +422,25 @@
 			$rows.each(function () {
 				var $row = $(this);
 				var rowText = String($row.attr('data-search') || '');
-				var matches = q === '' || groupMatch || rowText.indexOf(q) !== -1;
+				var matches = (q === '' || groupMatch || rowText.indexOf(q) !== -1) && (!onlyRecommended || $row.attr('data-recommended') === '1');
 				var isEmpty = $row.is('[data-f2000cs-prom-empty]');
 				var status = String($row.attr('data-status') || '');
 
-				if (matches) {
+				if (matches && !isEmpty) {
 					anyRowMatch = true;
 				}
-				if (status === 'none') {
+				if (matches && status === 'none') {
 					anyEmpty = true;
 				}
 
 				if (isEmpty) {
-					$row.toggle(matches && !onlyEmpty);
+					$row.toggle(matches && !onlyEmpty && !onlyRecommended);
 				} else {
 					$row.toggle(matches && (!onlyEmpty || status === 'none'));
 				}
 			});
 
-			$group.toggle((q === '' || groupMatch || anyRowMatch) && (!onlyEmpty || anyEmpty));
+			$group.toggle((q === '' || groupMatch || anyRowMatch) && (!onlyEmpty || anyEmpty) && (!onlyRecommended || anyRowMatch));
 		});
 	}
 
@@ -426,14 +466,63 @@
 		}
 	}
 
+	// Rebuild the table on the server for the categories now in the form.
+	function promAttributeLoad($dialog, map, always) {
+		if (promAttributesBusy) {
+			return;
+		}
+
+		promAttributesBusy = true;
+		$dialog.find('.f2000cs-prom-save').prop('disabled', true);
+
+		$.post(cfg.ajaxUrl, {
+			action: cfg.promRowsAction || 'f2000cs_marketplace_prom_rows',
+			nonce: cfg.promRowsNonce || '',
+			ids: promAttributeCollectIds(),
+			map: map
+		})
+			.done(function (response) {
+				if (!response || !response.success || !response.data) {
+					window.alert(i18n.pullFailed || '');
+					return;
+				}
+
+				var data = response.data;
+
+				$dialog.find('[data-f2000cs-prom-rows]').removeAttr('data-f2000cs-prom-lazy').html(data.rows || '');
+				$dialog.find('[data-f2000cs-prom-summary], [data-f2000cs-prom-summary-field]').text(data.summary || '');
+				$dialog.closest('td').find('[data-f2000cs-prom-map]').val(data.map || '');
+				$dialog.data('f2000cs-initialMap', data.map || '');
+				promAttributeInit($dialog);
+				$dialog.data('f2000cs-initialValues', promAttributeSnapshot($dialog));
+				promAttributeFilter($dialog);
+			})
+			.fail(function () {
+				window.alert(i18n.pullFailed || '');
+			})
+			.always(function () {
+				promAttributesBusy = false;
+				$dialog.find('.f2000cs-prom-save').prop('disabled', !promAttributeLoaded($dialog));
+
+				if (always) {
+					always();
+				}
+			});
+	}
+
 	function promAttributeOpen($dialog) {
 		var $input = $dialog.closest('form').find('[data-f2000cs-prom-map]');
 
 		$dialog.data('f2000cs-initialMap', $input.length ? String($input.val() || '') : '');
-		promAttributeInit($dialog);
-		$dialog.data('f2000cs-initialValues', promAttributeSnapshot($dialog));
-		promAttributeSync($dialog);
-		promAttributeFilter($dialog);
+
+		if (promAttributeLoaded($dialog)) {
+			promAttributeInit($dialog);
+			$dialog.data('f2000cs-initialValues', promAttributeSnapshot($dialog));
+			promAttributeSync($dialog);
+			promAttributeFilter($dialog);
+		} else {
+			promAttributeLoad($dialog, $input.length ? String($input.val() || '') : '');
+		}
 
 		if ($dialog[0] && typeof $dialog[0].showModal === 'function' && !$dialog[0].open) {
 			$dialog[0].showModal();
@@ -539,8 +628,16 @@
 		promAttributeFilter($dialog);
 	});
 
-	$(document).on('input', '.f2000cs-prom-search, .f2000cs-prom-only-empty', function () {
-		promAttributeFilter($(this).closest('.f2000cs-prom-attrs-dialog'));
+	// The table can have thousands of rows: filter once typing pauses.
+	var promFilterTimer = null;
+
+	$(document).on('input change', '.f2000cs-prom-search, .f2000cs-prom-only-empty, .f2000cs-prom-only-recommended', function () {
+		var $dialog = $(this).closest('.f2000cs-prom-attrs-dialog');
+
+		window.clearTimeout(promFilterTimer);
+		promFilterTimer = window.setTimeout(function () {
+			promAttributeFilter($dialog);
+		}, 150);
 	});
 
 	$(document).on('keydown', '.f2000cs-prom-search', function (event) {
@@ -557,46 +654,18 @@
 		var $button = $(this);
 		var $dialog = $button.closest('.f2000cs-prom-attrs-dialog');
 		var oldText = $button.text();
-		var ids = promAttributeCollectIds();
-		var map = promAttributeMap($dialog);
+		var $input = $dialog.closest('form').find('[data-f2000cs-prom-map]');
+		var map = promAttributeLoaded($dialog) ? JSON.stringify(promAttributeMap($dialog)) : String($input.val() || '');
 
 		if (promAttributesBusy) {
 			return;
 		}
 
-		promAttributesBusy = true;
 		$button.prop('disabled', true).text(i18n.pulling || oldText);
 		promAttributeSync($dialog);
-
-		$.post(cfg.ajaxUrl, {
-			action: cfg.promRowsAction || 'f2000cs_marketplace_prom_rows',
-			nonce: cfg.promRowsNonce || '',
-			ids: ids,
-			map: JSON.stringify(map)
-		})
-			.done(function (response) {
-				if (!response || !response.success || !response.data) {
-					window.alert(i18n.pullFailed || '');
-					return;
-				}
-
-				var data = response.data;
-
-				$dialog.find('[data-f2000cs-prom-rows]').html(data.rows || '');
-				$dialog.find('[data-f2000cs-prom-summary], [data-f2000cs-prom-summary-field]').text(data.summary || '');
-				$dialog.closest('td').find('[data-f2000cs-prom-map]').val(data.map || '');
-				$dialog.data('f2000cs-initialMap', data.map || '');
-				promAttributeInit($dialog);
-				$dialog.data('f2000cs-initialValues', promAttributeSnapshot($dialog));
-				promAttributeFilter($dialog);
-			})
-			.fail(function () {
-				window.alert(i18n.pullFailed || '');
-			})
-			.always(function () {
-				promAttributesBusy = false;
-				$button.prop('disabled', false).text(oldText);
-			});
+		promAttributeLoad($dialog, map, function () {
+			$button.prop('disabled', false).text(oldText);
+		});
 	});
 
 	// Product filter rules: «action · field · condition · value» rows.

@@ -3,8 +3,8 @@
  * «Категорія Prom» picker: a Select2 (selectWoo) that searches the Prom category list by name, stores the id.
  *
  * Used on the Marketplaces page (default category, store category → Prom table)
- * and as the «Prom.ua» box in the product editor, whose value goes to the feed as
- * the offer's <portal_category_id> (Prom ranks it above the group's portal_id).
+ * and on attribute term screens. A product's own category is picked in the
+ * product editor's «Prom.ua» block (Prom_Characteristics_Admin).
  *
  * Premium-only file (see the @fs_premium_only header of the main plugin file).
  *
@@ -84,96 +84,21 @@ function f2000cs_prom_category_ajax_search() {
 add_action( 'wp_ajax_f2000cs_prom_category_search', 'f2000cs_prom_category_ajax_search' );
 
 /**
- * «Prom.ua» box in the product editor.
- *
- * @return void
- */
-function f2000cs_prom_category_add_meta_box() {
-	if ( function_exists( 'f2000cs_is_pro' ) && ! f2000cs_is_pro() ) {
-		return;
-	}
-
-	add_meta_box(
-		'f2000cs-prom-category',
-		__( 'Prom.ua', 'factorial2000-catalog-sync' ),
-		'f2000cs_prom_category_render_meta_box',
-		'product',
-		'side',
-		'default'
-	);
-}
-add_action( 'add_meta_boxes_product', 'f2000cs_prom_category_add_meta_box' );
-
-/**
- * Content of the product box.
- *
- * @param WP_Post $post Product post.
- * @return void
- */
-function f2000cs_prom_category_render_meta_box( $post ) {
-	wp_nonce_field( 'f2000cs_prom_category_save', 'f2000cs_prom_category_nonce' );
-	?>
-	<p><label for="f2000cs-prom-category-id"><strong><?php esc_html_e( 'Категорія Prom', 'factorial2000-catalog-sync' ); ?></strong></label></p>
-	<?php
-	f2000cs_prom_category_input(
-		'f2000cs_prom_category_id',
-		(string) get_post_meta( $post->ID, Marketplace_WC_Source::PROM_CATEGORY_META, true ),
-		array(
-			'id'    => 'f2000cs-prom-category-id',
-			'class' => 'widefat',
-		)
-	);
-	?>
-	<p class="description"><?php echo f2000cs_prom_category_reference_link(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped in the helper. ?></p>
-	<p class="description"><?php esc_html_e( 'Категорія маркетплейсу, у якій Prom опублікує цей товар (portal_category_id у вигрузці). Важливіша за правила категорій на сторінці «Маркетплейси»; різновиди беруть її з основного товару. Залиште порожнім, щоб діяли правила.', 'factorial2000-catalog-sync' ); ?></p>
-	<?php
-}
-
-/**
- * Save the product box.
- *
- * @param int $post_id Product id.
- * @return void
- */
-function f2000cs_prom_category_save( $post_id ) {
-	if ( ! isset( $_POST['f2000cs_prom_category_nonce'] ) || ! wp_verify_nonce( sanitize_text_field( wp_unslash( $_POST['f2000cs_prom_category_nonce'] ) ), 'f2000cs_prom_category_save' ) ) {
-		return;
-	}
-
-	if ( ( defined( 'DOING_AUTOSAVE' ) && DOING_AUTOSAVE ) || ! current_user_can( 'edit_post', $post_id ) ) {
-		return;
-	}
-
-	$value = isset( $_POST['f2000cs_prom_category_id'] ) ? Prom_Categories::sanitize_id( sanitize_text_field( wp_unslash( $_POST['f2000cs_prom_category_id'] ) ) ) : '';
-
-	if ( '' === $value ) {
-		delete_post_meta( $post_id, Marketplace_WC_Source::PROM_CATEGORY_META );
-	} else {
-		update_post_meta( $post_id, Marketplace_WC_Source::PROM_CATEGORY_META, $value );
-	}
-}
-add_action( 'save_post_product', 'f2000cs_prom_category_save' );
-
-/**
- * Picker script and styles on the Marketplaces page and the product editor.
+ * Picker script and styles on the Marketplaces page and attribute term screens.
  *
  * @param string $hook Admin page hook suffix.
  * @return void
  */
 function f2000cs_prom_category_enqueue( $hook ) {
-	$hook       = (string) $hook;
-	$screen     = function_exists( 'get_current_screen' ) ? get_current_screen() : null;
-	$on_product = in_array( $hook, array( 'post.php', 'post-new.php' ), true ) && $screen && 'product' === $screen->post_type;
-	$on_term    = in_array( $hook, array( 'term.php', 'edit-tags.php' ), true ) && $screen && 0 === strpos( (string) $screen->taxonomy, 'pa_' );
+	$hook    = (string) $hook;
+	$screen  = function_exists( 'get_current_screen' ) ? get_current_screen() : null;
+	$on_term = in_array( $hook, array( 'term.php', 'edit-tags.php' ), true ) && $screen && 0 === strpos( (string) $screen->taxonomy, 'pa_' );
 
-	if ( false === strpos( $hook, 'f2000cs-marketplaces' ) && ! $on_product && ! $on_term ) {
+	if ( false === strpos( $hook, 'f2000cs-marketplaces' ) && ! $on_term ) {
 		return;
 	}
 
-	// selectWoo ships with WooCommerce; register it ourselves if its assets were not set up yet.
-	if ( ! wp_script_is( 'selectWoo', 'registered' ) && defined( 'WC_PLUGIN_FILE' ) ) {
-		wp_register_script( 'selectWoo', plugins_url( 'assets/js/selectWoo/selectWoo.full.min.js', WC_PLUGIN_FILE ), array( 'jquery' ), '1.0.6', true );
-	}
+	f2000cs_register_selectwoo();
 
 	if ( wp_style_is( 'woocommerce_admin_styles', 'registered' ) ) {
 		wp_enqueue_style( 'woocommerce_admin_styles' );
