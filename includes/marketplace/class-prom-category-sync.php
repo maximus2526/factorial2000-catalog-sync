@@ -60,7 +60,7 @@ class Prom_Category_Sync {
 	/**
 	 * How often the sync may run.
 	 */
-	const FREQUENCIES = array( 'twicedaily', 'daily', 'weekly' );
+	const FREQUENCIES = array( 'once', 'twicedaily', 'daily', 'weekly' );
 
 	/**
 	 * Changes kept in the saved last-run report.
@@ -127,11 +127,14 @@ class Prom_Category_Sync {
 	/**
 	 * Save settings and bring the schedule in line.
 	 *
+	 * «once» schedules a single run a minute later, unless the form runs it now.
+	 *
 	 * @param bool   $enabled   Pull categories on a schedule.
 	 * @param string $frequency One of FREQUENCIES.
+	 * @param bool   $run_now   The form runs a sync right away.
 	 * @return void
 	 */
-	public static function save_settings( bool $enabled, string $frequency ): void {
+	public static function save_settings( bool $enabled, string $frequency, bool $run_now = false ): void {
 		update_option(
 			self::SETTINGS_OPTION,
 			array(
@@ -142,6 +145,10 @@ class Prom_Category_Sync {
 		);
 
 		self::sync_schedule();
+
+		if ( ! $run_now && 'once' === self::settings()['frequency'] && self::is_active() && ! wp_next_scheduled( self::CRON_HOOK ) ) {
+			wp_schedule_single_event( time() + MINUTE_IN_SECONDS, self::CRON_HOOK );
+		}
 	}
 
 	/**
@@ -167,6 +174,14 @@ class Prom_Category_Sync {
 		}
 
 		$frequency = self::settings()['frequency'];
+
+		// «Один раз»: no recurring event; the single one comes from save_settings().
+		if ( 'once' === $frequency ) {
+			if ( false !== wp_get_schedule( self::CRON_HOOK ) ) {
+				wp_clear_scheduled_hook( self::CRON_HOOK );
+			}
+			return;
+		}
 
 		if ( wp_next_scheduled( self::CRON_HOOK ) && wp_get_schedule( self::CRON_HOOK ) === $frequency ) {
 			return;
@@ -618,9 +633,13 @@ class Prom_Category_Sync {
 
 		$settings = self::settings();
 		$last     = self::last_report();
-		$state    = $settings['enabled']
-			? __( 'Увімкнено', 'factorial2000-catalog-sync' )
-			: __( 'Вимкнено', 'factorial2000-catalog-sync' );
+		$state    = __( 'Вимкнено', 'factorial2000-catalog-sync' );
+
+		if ( $settings['enabled'] ) {
+			$state = 'once' === $settings['frequency']
+				? __( 'Один раз', 'factorial2000-catalog-sync' )
+				: __( 'Увімкнено', 'factorial2000-catalog-sync' );
+		}
 
 		if ( empty( $last['finished'] ) ) {
 			return $state . ' · ' . __( 'ще не запускалось', 'factorial2000-catalog-sync' );
@@ -662,6 +681,7 @@ class Prom_Category_Sync {
 		$last     = self::last_report();
 		$next     = wp_next_scheduled( self::CRON_HOOK );
 		$labels   = array(
+			'once'       => __( 'Один раз (без розкладу)', 'factorial2000-catalog-sync' ),
 			'twicedaily' => __( 'Двічі на день', 'factorial2000-catalog-sync' ),
 			'daily'      => __( 'Раз на день', 'factorial2000-catalog-sync' ),
 			'weekly'     => __( 'Раз на тиждень', 'factorial2000-catalog-sync' ),
@@ -774,11 +794,12 @@ class Prom_Category_Sync {
 		check_admin_referer( 'f2000cs_prom_cat_sync_save', 'f2000cs_prom_cat_sync_nonce' );
 
 		$frequency = isset( $_POST['f2000cs_prom_cat_sync_frequency'] ) ? sanitize_key( wp_unslash( $_POST['f2000cs_prom_cat_sync_frequency'] ) ) : 'daily';
-		self::save_settings( ! empty( $_POST['f2000cs_prom_cat_sync_enabled'] ), $frequency );
+		$run_now   = ! empty( $_POST['f2000cs_prom_cat_sync_run'] ) && '' !== self::token();
+		self::save_settings( ! empty( $_POST['f2000cs_prom_cat_sync_enabled'] ), $frequency, $run_now );
 
 		$notice = 'saved';
 
-		if ( ! empty( $_POST['f2000cs_prom_cat_sync_run'] ) && '' !== self::token() ) {
+		if ( $run_now ) {
 			// One step in this request; the rest continues in WP-Cron (see cron_continue()).
 			$result = self::run( array( 'budget' => min( 60.0, self::time_budget() ) ) );
 			$notice = 'continued' === $result['status'] ? 'continued' : 'ran';

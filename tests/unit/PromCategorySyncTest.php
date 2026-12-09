@@ -359,6 +359,53 @@ final class F2000CS_Unit_PromCategorySyncTest extends F2000CS_Unit_TestCase {
 	}
 
 	/**
+	 * «Один раз»: one single run a minute later, no recurring event, nothing when run now.
+	 *
+	 * @return void
+	 */
+	public function test_once_schedules_a_single_run() {
+		$this->enable_pro();
+
+		Prom_Category_Sync::save_settings( true, 'daily' );
+		$this->assertSame( 'daily', wp_get_schedule( Prom_Category_Sync::CRON_HOOK ) );
+
+		Prom_Category_Sync::save_settings( true, 'once' );
+		$this->assertSame( 'once', Prom_Category_Sync::settings()['frequency'] );
+		$this->assertNotFalse( wp_next_scheduled( Prom_Category_Sync::CRON_HOOK ) );
+		$this->assertFalse( wp_get_schedule( Prom_Category_Sync::CRON_HOOK ), 'The daily event is gone, a single one is left' );
+		$this->assertCount( 1, F2000CS_Test_State::$cron_events );
+
+		Prom_Category_Sync::sync_schedule();
+		Prom_Category_Sync::save_settings( true, 'once' );
+		$this->assertCount( 1, F2000CS_Test_State::$cron_events, 'admin_init and a second save do not add runs' );
+
+		wp_clear_scheduled_hook( Prom_Category_Sync::CRON_HOOK );
+		Prom_Category_Sync::sync_schedule();
+		$this->assertFalse( wp_next_scheduled( Prom_Category_Sync::CRON_HOOK ), 'After the run nothing is scheduled again' );
+
+		Prom_Category_Sync::save_settings( true, 'once', true );
+		$this->assertFalse( wp_next_scheduled( Prom_Category_Sync::CRON_HOOK ), '«Зберегти й запустити зараз» runs it here' );
+
+		$this->assertStringStartsWith( 'Один раз', Prom_Category_Sync::summary() );
+	}
+
+	/**
+	 * Prom answers WordPress' default User-Agent with an empty 200: send our own.
+	 *
+	 * @return void
+	 */
+	public function test_api_requests_use_own_user_agent() {
+		$this->page( 0, array() );
+
+		$this->assertIsArray( Prom_Category_Sync::fetch_page( 0 ) );
+		$this->assertNotEmpty( F2000CS_Test_State::$http_gets );
+
+		$args = F2000CS_Test_State::$http_gets[0]['args'];
+		$this->assertStringStartsWith( 'Factorial2000-Catalog-Sync/', $args['user-agent'] ?? '' );
+		$this->assertSame( 'Bearer secret-key', $args['headers']['Authorization'] );
+	}
+
+	/**
 	 * No schedule without a key or without Pro.
 	 *
 	 * @return void

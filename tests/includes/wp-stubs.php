@@ -104,6 +104,13 @@ final class F2000CS_Test_State {
 	public static $http_get_responses = array();
 
 	/**
+	 * Requests made with wp_remote_get(): url and args.
+	 *
+	 * @var array<int, array>
+	 */
+	public static $http_gets = array();
+
+	/**
 	 * Queue of responses consumed by wp_remote_post() (retry tests).
 	 *
 	 * @var array<int, array|WP_Error>
@@ -314,6 +321,7 @@ final class F2000CS_Test_State {
 		self::$temp_dir = '';
 		self::$cron_events   = array();
 		self::$http_get_responses = array();
+		self::$http_gets          = array();
 		self::$http_post_queue    = array();
 		self::$http_posts         = array();
 		self::$current_screen     = null;
@@ -892,7 +900,14 @@ if ( ! function_exists( 'wp_schedule_single_event' ) ) {
 	 * @return bool
 	 */
 	function wp_schedule_single_event( $timestamp, $hook, $args = array() ) {
-		return wp_schedule_event( $timestamp, 'single', $hook, $args );
+		F2000CS_Test_State::$cron_events[] = array(
+			'time'     => $timestamp,
+			'hook'     => $hook,
+			'args'     => $args,
+			'schedule' => false, // As in WP: wp_get_schedule() is false for a single event.
+		);
+
+		return true;
 	}
 }
 
@@ -983,6 +998,11 @@ if ( ! function_exists( 'wp_remote_get' ) ) {
 	 * @return array|WP_Error
 	 */
 	function wp_remote_get( $url, $args = array() ) {
+		F2000CS_Test_State::$http_gets[] = array(
+			'url'  => $url,
+			'args' => $args,
+		);
+
 		if ( isset( F2000CS_Test_State::$http_get_responses[ $url ] ) ) {
 			$response = F2000CS_Test_State::$http_get_responses[ $url ];
 

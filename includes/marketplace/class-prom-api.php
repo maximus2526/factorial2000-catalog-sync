@@ -82,6 +82,15 @@ class Prom_Api {
 	}
 
 	/**
+	 * User-Agent of the API requests.
+	 *
+	 * @return string
+	 */
+	public static function user_agent(): string {
+		return 'Factorial2000-Catalog-Sync/' . ( defined( 'F2000CS_VERSION' ) ? F2000CS_VERSION : '1' );
+	}
+
+	/**
 	 * GET a path of the API. Retries 429 and 5xx a few times.
 	 *
 	 * @param string $path     Path from /api/v1, with the query string.
@@ -99,8 +108,10 @@ class Prom_Api {
 			$response = wp_remote_get(
 				$url,
 				array(
-					'timeout' => 60,
-					'headers' => array(
+					'timeout'    => 60,
+					// Prom answers «WordPress/…» clients with an empty 200, so send our own name.
+					'user-agent' => self::user_agent(),
+					'headers'    => array(
 						'Authorization' => 'Bearer ' . self::token(),
 						'Accept'        => 'application/json',
 					),
