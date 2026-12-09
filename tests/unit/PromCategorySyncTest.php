@@ -180,12 +180,16 @@ final class F2000CS_Unit_PromCategorySyncTest extends F2000CS_Unit_TestCase {
 			0,
 			array(
 				$this->item( 1, '31', '', 300, 'Берці' ),
-				$this->item( 2, '40', '', 400, 'Куртки' ),
-				$this->item( 3, '41', '', 500, 'Інше' ),
+				$this->item( 2, '41', '', 500, 'Інше' ),
+				$this->item( 3, '40', '', 400, 'Куртки' ),
 			)
 		);
 
-		Prom_Category_Sync::run();
+		$report = Prom_Category_Sync::run();
+
+		$this->assertSame( 4, $report['posts'], 'Each post written once' );
+		$this->assertSame( 0, $report['changed'] );
+		$this->assertArrayNotHasKey( 'pending', get_option( Prom_Category_Sync::LAST_OPTION ) );
 
 		$this->assertSame( '300', get_post_meta( 30, Prom_Category_Sync::META_ID, true ) );
 		$this->assertSame( '', get_post_meta( 30, Prom_Category_Sync::META_PROM_ID, true ), 'Parent gets no Prom id of a variation' );
@@ -194,17 +198,12 @@ final class F2000CS_Unit_PromCategorySyncTest extends F2000CS_Unit_TestCase {
 	}
 
 	/**
-	 * An API failure on a later page aborts without writing anything.
+	 * An API failure on a later page stops the run; pages already read stay written.
 	 *
 	 * @return void
 	 */
-	public function test_api_error_writes_nothing() {
-		$first = array();
-		for ( $i = 1; $i <= 100; $i++ ) {
-			F2000CS_Test_State::$post_types[ $i ] = 'product';
-			$first[]                              = $this->item( 1000 - $i, (string) $i );
-		}
-		$this->page( 0, $first );
+	public function test_api_error_stops_and_keeps_earlier_pages() {
+		$this->catalog_first_page();
 		$this->page( 900, array(), 401 );
 
 		$report = Prom_Category_Sync::run();
@@ -212,12 +211,80 @@ final class F2000CS_Unit_PromCategorySyncTest extends F2000CS_Unit_TestCase {
 		$this->assertSame( 'error', $report['status'] );
 		$this->assertStringContainsString( '401', $report['message'] );
 		$this->assertStringNotContainsString( 'secret-key', (string) json_encode( get_option( Prom_Category_Sync::LAST_OPTION ) ) );
-		$this->assertSame( '', get_post_meta( 1, Prom_Category_Sync::META_ID, true ) );
+		$this->assertSame( '100', get_post_meta( 1, Prom_Category_Sync::META_ID, true ) );
 		$this->assertFalse( get_transient( Prom_Category_Sync::LOCK ) );
+		$this->assertFalse( get_option( Prom_Category_Sync::STATE_OPTION ) );
 	}
 
 	/**
-	 * The request carries the key as a bearer token.
+	 * Out of time: position and counters are kept and the next event continues.
+	 *
+	 * @return void
+	 */
+	public function test_budget_hands_over_and_continue_finishes() {
+		$this->enable_pro();
+		$this->catalog_first_page();
+		F2000CS_Test_State::$post_types[777] = 'product';
+		$this->page( 900, array( $this->item( 899, '777' ) ) );
+
+		$first = Prom_Category_Sync::run( array( 'budget' => 0.000001 ) );
+
+		$this->assertSame( 'continued', $first['status'] );
+		$this->assertSame( 900, get_option( Prom_Category_Sync::STATE_OPTION )['last_id'] );
+		$this->assertNotFalse( wp_next_scheduled( Prom_Category_Sync::CONT_HOOK ) );
+		$this->assertFalse( get_transient( Prom_Category_Sync::LOCK ) );
+		$this->assertFalse( get_option( Prom_Category_Sync::LAST_OPTION ) );
+
+		Prom_Category_Sync::cron_continue();
+
+		$last = get_option( Prom_Category_Sync::LAST_OPTION );
+		$this->assertSame( 'done', $last['status'] );
+		$this->assertSame( 101, $last['prom_total'] );
+		$this->assertSame( 2, $last['pages'] );
+		$this->assertSame( 2, $last['steps'] );
+		$this->assertSame( '100', get_post_meta( 777, Prom_Category_Sync::META_ID, true ) );
+		$this->assertFalse( get_option( Prom_Category_Sync::STATE_OPTION ) );
+	}
+
+	/**
+	 * A fresh (non-resume) run ignores a leftover state.
+	 *
+	 * @return void
+	 */
+	public function test_fresh_run_ignores_old_state() {
+		update_option(
+			Prom_Category_Sync::STATE_OPTION,
+			array(
+				'last_id'    => 555,
+				'started'    => time(),
+				'prom_total' => 40,
+			)
+		);
+		F2000CS_Test_State::$post_types[5] = 'product';
+		$this->page( 0, array( $this->item( 1, '5' ) ) );
+
+		$report = Prom_Category_Sync::run();
+
+		$this->assertSame( 1, $report['prom_total'] );
+		$this->assertFalse( get_option( Prom_Category_Sync::STATE_OPTION ) );
+	}
+
+	/**
+	 * First page of 100 products mapped to Woo ids 1..100, Prom ids 999..900.
+	 *
+	 * @return void
+	 */
+	private function catalog_first_page(): void {
+		$first = array();
+		for ( $i = 1; $i <= 100; $i++ ) {
+			F2000CS_Test_State::$post_types[ $i ] = 'product';
+			$first[]                              = $this->item( 1000 - $i, (string) $i );
+		}
+		$this->page( 0, $first );
+	}
+
+	/**
+	 * Without a key the run stops right away.
 	 *
 	 * @return void
 	 */

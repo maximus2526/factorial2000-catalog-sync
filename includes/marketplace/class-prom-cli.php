@@ -121,6 +121,11 @@ if ( defined( 'WP_CLI' ) && WP_CLI && class_exists( '\WP_CLI' ) ) {
 			\WP_CLI::line( 'Enabled: ' . ( $settings['enabled'] ? 'yes' : 'no' ) . ', frequency: ' . $settings['frequency'] );
 			\WP_CLI::line( 'Next run: ' . ( $next ? gmdate( 'Y-m-d H:i', (int) $next ) . ' UTC' : '—' ) );
 
+			$state = get_option( Prom_Category_Sync::STATE_OPTION, array() );
+			if ( is_array( $state ) && ! empty( $state['prom_total'] ) ) {
+				\WP_CLI::line( sprintf( 'In progress: %d Prom products read, step %d.', (int) $state['prom_total'], (int) $state['steps'] ) );
+			}
+
 			unset( $last['changes'], $last['unmatched_sample'] );
 			\WP_CLI::line( 'Last run: ' . ( empty( $last ) ? '—' : (string) wp_json_encode( $last ) ) );
 		}

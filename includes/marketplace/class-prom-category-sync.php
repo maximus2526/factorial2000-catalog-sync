@@ -25,6 +25,8 @@ defined( 'ABSPATH' ) || exit;
 class Prom_Category_Sync {
 
 	const CRON_HOOK       = 'f2000cs_prom_category_sync';
+	const CONT_HOOK       = 'f2000cs_prom_category_sync_continue';
+	const STATE_OPTION    = 'f2000cs_prom_cat_sync_state';
 	const TOKEN_OPTION    = 'f2000cs_prom_api_token';
 	const SETTINGS_OPTION = 'f2000cs_prom_cat_sync';
 	const LAST_OPTION     = 'f2000cs_prom_cat_sync_last';
@@ -69,6 +71,7 @@ class Prom_Category_Sync {
 	 */
 	public static function init(): void {
 		add_action( self::CRON_HOOK, array( __CLASS__, 'cron_run' ) );
+		add_action( self::CONT_HOOK, array( __CLASS__, 'cron_continue' ) );
 		add_action( 'admin_init', array( __CLASS__, 'sync_schedule' ) );
 		add_action( 'admin_menu', array( __CLASS__, 'add_menu' ), 20 );
 		add_action( 'admin_post_f2000cs_prom_cat_sync_save', array( __CLASS__, 'handle_save' ) );
@@ -184,7 +187,7 @@ class Prom_Category_Sync {
 	}
 
 	/**
-	 * WP-Cron callback.
+	 * WP-Cron callback: a fresh sync, cut into time-limited steps.
 	 *
 	 * @return void
 	 */
@@ -193,33 +196,144 @@ class Prom_Category_Sync {
 			return;
 		}
 
-		if ( function_exists( 'set_time_limit' ) ) {
-			@set_time_limit( 900 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Disabled on some hosts.
+		self::run(
+			array(
+				'budget' => self::time_budget(),
+				'resume' => false,
+			)
+		);
+	}
+
+	/**
+	 * WP-Cron callback: the next step of a sync that ran out of time.
+	 *
+	 * Also continues a manual run from the settings page, so only the key and Pro
+	 * are required, not the schedule.
+	 *
+	 * @return void
+	 */
+	public static function cron_continue(): void {
+		if ( '' === self::token() || ! function_exists( 'f2000cs_is_pro' ) || ! f2000cs_is_pro() ) {
+			delete_option( self::STATE_OPTION );
+			return;
 		}
 
-		self::run();
+		self::run(
+			array(
+				'budget' => self::time_budget(),
+				'resume' => true,
+			)
+		);
+	}
+
+	/**
+	 * Seconds one web request may spend on the sync before handing over to the next event.
+	 *
+	 * @return float
+	 */
+	public static function time_budget(): float {
+		/**
+		 * Filters the time budget (seconds) of one WP-Cron step of the Prom category sync.
+		 *
+		 * @param float $seconds Default 120.
+		 */
+		return (float) apply_filters( 'f2000cs_prom_cat_sync_time_budget', 120 );
 	}
 
 	/**
 	 * Run the sync.
 	 *
-	 * Every page is read first; meta is written only when the whole catalog came
-	 * back, so an API failure halfway never leaves half of the products updated.
+	 * Each page is written as soon as it is read, so a sync cut short (time limit,
+	 * API error) leaves correct data for the products it reached. With a budget
+	 * the run stops after that many seconds, keeps its position and counters and
+	 * schedules CONT_HOOK; WP-CLI runs without a budget.
 	 *
-	 * @param array $opts dry_run (bool), max_pages (int, 0 = all), pause_ms (int).
-	 * @return array Report: status, message, counts, changes.
+	 * @param array $opts dry_run (bool), max_pages (int, 0 = all), pause_ms (int),
+	 *                    budget (float seconds, 0 = none), resume (bool).
+	 * @return array Report: status (done|continued|locked|error), message, counts, changes.
 	 */
 	public static function run( array $opts = array() ): array {
 		$dry_run   = ! empty( $opts['dry_run'] );
 		$max_pages = max( 0, (int) ( $opts['max_pages'] ?? 0 ) );
+		$budget    = (float) ( $opts['budget'] ?? 0 );
 		$pause_ms  = (int) ( $opts['pause_ms'] ?? apply_filters( 'f2000cs_prom_cat_sync_pause_ms', 1000 ) );
+		$clock     = microtime( true );
 
-		$report = array(
+		$report = self::fresh_report( $dry_run );
+
+		if ( '' === self::token() ) {
+			$report['message'] = 'No Prom API key.';
+			return self::finish( $report );
+		}
+
+		if ( ! $dry_run ) {
+			if ( get_transient( self::LOCK ) ) {
+				$report['status']  = 'locked';
+				$report['message'] = 'Another sync is running.';
+				return $report;
+			}
+			set_transient( self::LOCK, 1, 10 * MINUTE_IN_SECONDS );
+
+			$state = get_option( self::STATE_OPTION, array() );
+
+			if ( ! empty( $opts['resume'] ) && is_array( $state ) && isset( $state['last_id'] ) && (int) ( $state['started'] ?? 0 ) > time() - DAY_IN_SECONDS ) {
+				$report = array_merge( $report, $state );
+			}
+			delete_option( self::STATE_OPTION );
+		}
+
+		$touched = array();
+
+		while ( true ) {
+			$batch = self::fetch_page( (int) $report['last_id'], $pause_ms );
+
+			if ( is_wp_error( $batch ) ) {
+				$report['message'] = $batch->get_error_message();
+				return self::finish( $report );
+			}
+
+			++$report['pages'];
+
+			foreach ( $batch as $item ) {
+				self::process( is_array( $item ) ? $item : array(), $report, $touched );
+			}
+
+			$next = empty( $batch ) ? 0 : (int) ( end( $batch )['id'] ?? 0 );
+
+			if ( count( $batch ) < self::PAGE_LIMIT || $next <= 0 || $next === (int) $report['last_id'] || ( $max_pages && $report['pages'] >= $max_pages ) ) {
+				break;
+			}
+
+			$report['last_id'] = $next;
+
+			if ( ! $dry_run && $budget > 0 && microtime( true ) - $clock >= $budget ) {
+				return self::hand_over( $report );
+			}
+
+			self::pause( $pause_ms );
+		}
+
+		self::apply_pending( $report, $touched );
+		$report['status'] = 'done';
+
+		return self::finish( $report );
+	}
+
+	/**
+	 * Empty report.
+	 *
+	 * @param bool $dry_run Dry run.
+	 * @return array
+	 */
+	private static function fresh_report( bool $dry_run ): array {
+		return array(
 			'status'           => 'error',
 			'message'          => '',
 			'dry_run'          => $dry_run,
 			'started'          => time(),
 			'finished'         => 0,
+			'last_id'          => 0,
+			'steps'            => 1,
 			'pages'            => 0,
 			'prom_total'       => 0,
 			'matched'          => 0,
@@ -233,65 +347,42 @@ class Prom_Category_Sync {
 			'unchanged'        => 0,
 			'changes'          => array(),
 			'unmatched_sample' => array(),
+			'pending'          => array(),
 		);
-
-		if ( '' === self::token() ) {
-			$report['message'] = 'No Prom API key.';
-			return self::finish( $report, $dry_run );
-		}
-
-		if ( ! $dry_run ) {
-			if ( get_transient( self::LOCK ) ) {
-				$report['status']  = 'locked';
-				$report['message'] = 'Another sync is running.';
-				return $report;
-			}
-			set_transient( self::LOCK, 1, 30 * MINUTE_IN_SECONDS );
-		}
-
-		$assign  = array();
-		$last_id = 0;
-
-		while ( true ) {
-			$batch = self::fetch_page( $last_id, $pause_ms );
-
-			if ( is_wp_error( $batch ) ) {
-				$report['message'] = $batch->get_error_message();
-				return self::finish( $report, $dry_run );
-			}
-
-			++$report['pages'];
-
-			foreach ( $batch as $item ) {
-				self::collect( is_array( $item ) ? $item : array(), $assign, $report );
-			}
-
-			$next = empty( $batch ) ? 0 : (int) ( end( $batch )['id'] ?? 0 );
-
-			if ( count( $batch ) < self::PAGE_LIMIT || $next <= 0 || $next === $last_id || ( $max_pages && $report['pages'] >= $max_pages ) ) {
-				break;
-			}
-
-			$last_id = $next;
-			self::pause( $pause_ms );
-		}
-
-		self::apply( $assign, $report, $dry_run );
-
-		$report['status'] = 'done';
-
-		return self::finish( $report, $dry_run );
 	}
 
 	/**
-	 * Map one Prom product and remember its category for the Woo post(s).
+	 * Out of time: keep position and counters, continue in a new event.
 	 *
-	 * @param array $item   Prom product.
-	 * @param array $assign post_id => entry (by reference).
-	 * @param array $report Report (by reference).
+	 * @param array $report Report so far.
+	 * @return array
+	 */
+	private static function hand_over( array $report ): array {
+		$report['status']  = 'continued';
+		$report['changes'] = array_slice( $report['changes'], 0, self::SAVED_CHANGES );
+
+		$state = $report;
+		++$state['steps'];
+		update_option( self::STATE_OPTION, $state, false );
+
+		if ( ! wp_next_scheduled( self::CONT_HOOK ) ) {
+			wp_schedule_single_event( time() + 30, self::CONT_HOOK );
+		}
+
+		delete_transient( self::LOCK );
+
+		return $report;
+	}
+
+	/**
+	 * Map one Prom product and write its category to the Woo post(s).
+	 *
+	 * @param array $item    Prom product.
+	 * @param array $report  Report (by reference).
+	 * @param array $touched post_id => 'direct' written in this request (by reference).
 	 * @return void
 	 */
-	private static function collect( array $item, array &$assign, array &$report ): void {
+	private static function process( array $item, array &$report, array &$touched ): void {
 		++$report['prom_total'];
 
 		list( $post_id, $how ) = self::match( $item );
@@ -323,21 +414,51 @@ class Prom_Category_Sync {
 			'category_id'   => $cat_id,
 			'category_name' => sanitize_text_field( (string) ( $category['caption'] ?? ( $category['name'] ?? '' ) ) ),
 			'prom_id'       => (int) ( $item['id'] ?? 0 ),
-			'direct'        => true,
 		);
 
-		$assign[ $post_id ] = $entry;
+		if ( 'direct' !== ( $touched[ $post_id ] ?? '' ) ) {
+			self::write( $post_id, $entry, $report );
+			$touched[ $post_id ] = 'direct';
+		}
 
-		// A variation also tells its parent the category, unless the parent was matched itself.
+		// A variation also tells its parent the category; written at the end, and only
+		// when the parent itself is not on Prom (then its own category wins).
 		if ( 'product_variation' === get_post_type( $post_id ) ) {
 			$parent = (int) wp_get_post_parent_id( $post_id );
 
-			if ( $parent > 0 && empty( $assign[ $parent ]['direct'] ) ) {
-				$entry['direct']   = false;
-				$entry['prom_id']  = 0;
-				$assign[ $parent ] = $entry;
+			if ( $parent > 0 && ! isset( $report['pending'][ $parent ] ) ) {
+				$report['pending'][ $parent ] = array( $entry['category_id'], $entry['category_name'] );
 			}
 		}
+	}
+
+	/**
+	 * Parents known only through their variations: write them unless matched directly in this sync.
+	 *
+	 * @param array $report  Report (by reference).
+	 * @param array $touched Posts written directly in this request.
+	 * @return void
+	 */
+	private static function apply_pending( array &$report, array $touched ): void {
+		foreach ( $report['pending'] as $parent => $category ) {
+			$parent = (int) $parent;
+
+			if ( isset( $touched[ $parent ] ) || (int) get_post_meta( $parent, self::META_SYNCED, true ) >= (int) $report['started'] ) {
+				continue;
+			}
+
+			self::write(
+				$parent,
+				array(
+					'category_id'   => (string) $category[0],
+					'category_name' => (string) $category[1],
+					'prom_id'       => 0,
+				),
+				$report
+			);
+		}
+
+		$report['pending'] = array();
 	}
 
 	/**
@@ -371,72 +492,68 @@ class Prom_Category_Sync {
 	}
 
 	/**
-	 * Write (or, in a dry run, only count) the collected categories.
+	 * Write (or, in a dry run, only count) one post's category.
 	 *
-	 * @param array $assign  post_id => entry.
+	 * @param int   $post_id Post id.
+	 * @param array $entry   category_id, category_name, prom_id (0 = keep).
 	 * @param array $report  Report (by reference).
-	 * @param bool  $dry_run Count only.
 	 * @return void
 	 */
-	private static function apply( array $assign, array &$report, bool $dry_run ): void {
-		$now = time();
+	private static function write( int $post_id, array $entry, array &$report ): void {
+		$old = (string) get_post_meta( $post_id, self::META_ID, true );
 
-		foreach ( $assign as $post_id => $entry ) {
-			$post_id = (int) $post_id;
-			$old     = (string) get_post_meta( $post_id, self::META_ID, true );
+		++$report['posts'];
 
-			++$report['posts'];
-
-			if ( '' === $old ) {
-				++$report['new'];
-			} elseif ( $old !== $entry['category_id'] ) {
-				++$report['changed'];
-				$report['changes'][] = array(
-					'post_id'  => $post_id,
-					'old_id'   => $old,
-					'old_name' => (string) get_post_meta( $post_id, self::META_NAME, true ),
-					'new_id'   => $entry['category_id'],
-					'new_name' => $entry['category_name'],
-				);
-			} else {
-				++$report['unchanged'];
-			}
-
-			if ( $dry_run ) {
-				continue;
-			}
-
-			if ( $old !== $entry['category_id'] ) {
-				update_post_meta( $post_id, self::META_ID, $entry['category_id'] );
-			}
-			if ( (string) get_post_meta( $post_id, self::META_NAME, true ) !== $entry['category_name'] ) {
-				update_post_meta( $post_id, self::META_NAME, $entry['category_name'] );
-			}
-			if ( $entry['prom_id'] > 0 && (int) get_post_meta( $post_id, self::META_PROM_ID, true ) !== $entry['prom_id'] ) {
-				update_post_meta( $post_id, self::META_PROM_ID, $entry['prom_id'] );
-			}
-			update_post_meta( $post_id, self::META_SYNCED, $now );
+		if ( '' === $old ) {
+			++$report['new'];
+		} elseif ( $old !== $entry['category_id'] ) {
+			++$report['changed'];
+			$report['changes'][] = array(
+				'post_id'  => $post_id,
+				'old_id'   => $old,
+				'old_name' => (string) get_post_meta( $post_id, self::META_NAME, true ),
+				'new_id'   => $entry['category_id'],
+				'new_name' => $entry['category_name'],
+			);
+		} else {
+			++$report['unchanged'];
 		}
+
+		if ( $report['dry_run'] ) {
+			return;
+		}
+
+		if ( $old !== $entry['category_id'] ) {
+			update_post_meta( $post_id, self::META_ID, $entry['category_id'] );
+		}
+		if ( (string) get_post_meta( $post_id, self::META_NAME, true ) !== $entry['category_name'] ) {
+			update_post_meta( $post_id, self::META_NAME, $entry['category_name'] );
+		}
+		if ( $entry['prom_id'] > 0 && (int) get_post_meta( $post_id, self::META_PROM_ID, true ) !== $entry['prom_id'] ) {
+			update_post_meta( $post_id, self::META_PROM_ID, $entry['prom_id'] );
+		}
+		update_post_meta( $post_id, self::META_SYNCED, time() );
 	}
 
 	/**
 	 * Close the report: save it (not for dry runs), release the lock, log.
 	 *
-	 * @param array $report  Report.
-	 * @param bool  $dry_run Dry run.
+	 * @param array $report Report.
 	 * @return array
 	 */
-	private static function finish( array $report, bool $dry_run ): array {
+	private static function finish( array $report ): array {
 		$report['finished'] = time();
 
-		if ( $dry_run ) {
+		if ( $report['dry_run'] ) {
 			return $report;
 		}
 
 		delete_transient( self::LOCK );
+		delete_option( self::STATE_OPTION );
 
 		$saved            = $report;
 		$saved['changes'] = array_slice( $report['changes'], 0, self::SAVED_CHANGES );
+		unset( $saved['pending'] );
 		update_option( self::LAST_OPTION, $saved, false );
 
 		if ( function_exists( 'f2000cs_log' ) ) {
@@ -574,6 +691,8 @@ class Prom_Category_Sync {
 			<h1><?php esc_html_e( 'Категорії ProSale (Prom)', 'factorial2000-catalog-sync' ); ?></h1>
 			<?php if ( 'saved' === $notice ) : ?>
 				<div class="notice notice-success is-dismissible"><p><?php esc_html_e( 'Збережено.', 'factorial2000-catalog-sync' ); ?></p></div>
+			<?php elseif ( 'continued' === $notice ) : ?>
+				<div class="notice notice-info is-dismissible"><p><?php esc_html_e( 'Синхронізацію запущено; решта товарів оновиться у фоні протягом кількох хвилин.', 'factorial2000-catalog-sync' ); ?></p></div>
 			<?php elseif ( 'ran' === $notice ) : ?>
 				<div class="notice notice-info is-dismissible"><p><?php esc_html_e( 'Синхронізацію виконано, результат нижче.', 'factorial2000-catalog-sync' ); ?></p></div>
 			<?php endif; ?>
@@ -619,6 +738,12 @@ class Prom_Category_Sync {
 					<?php submit_button( __( 'Зберегти й запустити зараз', 'factorial2000-catalog-sync' ), 'secondary', 'f2000cs_prom_cat_sync_run', false ); ?>
 				</p>
 			</form>
+			<?php
+			$state = get_option( self::STATE_OPTION, array() );
+			if ( is_array( $state ) && ! empty( $state['prom_total'] ) ) :
+				?>
+				<p><strong><?php echo esc_html( sprintf( /* translators: %d: products read so far */ __( 'Синхронізація триває: прочитано %d товарів Prom.', 'factorial2000-catalog-sync' ), (int) $state['prom_total'] ) ); ?></strong></p>
+			<?php endif; ?>
 			<?php self::render_last_report( $last ); ?>
 		</div>
 		<?php
@@ -706,11 +831,9 @@ class Prom_Category_Sync {
 		$notice = 'saved';
 
 		if ( ! empty( $_POST['f2000cs_prom_cat_sync_run'] ) && '' !== self::token() ) {
-			if ( function_exists( 'set_time_limit' ) ) {
-				@set_time_limit( 900 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Disabled on some hosts.
-			}
-			self::run();
-			$notice = 'ran';
+			// One step in this request; the rest continues in WP-Cron (see cron_continue()).
+			$result = self::run( array( 'budget' => min( 60.0, self::time_budget() ) ) );
+			$notice = 'continued' === $result['status'] ? 'continued' : 'ran';
 		}
 
 		wp_safe_redirect( admin_url( 'admin.php?page=f2000cs-prom-categories&f2000cs_notice=' . $notice ) );
