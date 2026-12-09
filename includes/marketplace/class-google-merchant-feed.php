@@ -344,7 +344,7 @@ class Google_Merchant_Feed extends Marketplace_Feed {
 				'type'        => 'checkbox',
 				'label'       => __( 'Сторінки різновидів', 'factorial2000-catalog-sync' ),
 				'checkbox'    => __( 'Дозволити Google сканувати сторінки різновидів', 'factorial2000-catalog-sync' ),
-				'description' => __( 'Посилання у фіді ведуть на сторінку різновиду (?attribute_pa_…=…). Merchant Center перевіряє цю сторінку, тому вона не має бути закрита в robots.txt чи через noindex. Додає Allow у robots.txt і знімає noindex Rank Math з таких сторінок.', 'factorial2000-catalog-sync' ),
+				'description' => __( 'Посилання у фіді ведуть на сторінку різновиду (?attribute_pa_…=…). Merchant Center перевіряє цю сторінку, тому вона не має бути закрита в robots.txt чи через noindex. Додає Allow у robots.txt і знімає noindex Rank Math з таких сторінок. Якщо в корені сайту лежить файл robots.txt, сервер віддає його, а не robots.txt WordPress: тоді рядки Allow треба внести у файл.', 'factorial2000-catalog-sync' ),
 				'default'     => '0',
 			),
 		);
