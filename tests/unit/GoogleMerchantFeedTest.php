@@ -9,6 +9,59 @@
 use F2000CS\Google_Merchant_Feed;
 use F2000CS\Marketplace_Category_Tree;
 use F2000CS\Marketplace_Description_Cleanup;
+use F2000CS\Marketplace_Job;
+use F2000CS\Marketplace_Registry;
+use F2000CS\Marketplace_Storage;
+use F2000CS\Marketplace_Unit_Source;
+
+/**
+ * Source that serves fixed units, a page at a time.
+ */
+final class F2000CS_Google_Array_Source implements Marketplace_Unit_Source {
+
+	/**
+	 * Units.
+	 *
+	 * @var array<int,array>
+	 */
+	private $units;
+
+	/**
+	 * Constructor.
+	 *
+	 * @param array<int,array> $units Units.
+	 */
+	public function __construct( array $units ) {
+		$this->units = $units;
+	}
+
+	/**
+	 * Passes.
+	 *
+	 * @return array<int,string>
+	 */
+	public function phases(): array {
+		return array( 'all' );
+	}
+
+	/**
+	 * One page.
+	 *
+	 * @param string $phase  Phase.
+	 * @param int    $offset Cursor.
+	 * @param int    $limit  Limit.
+	 * @return array
+	 */
+	public function fetch( string $phase, int $offset, int $limit ): array {
+		$page = array_slice( $this->units, $offset, $limit );
+
+		return array(
+			'units' => $page,
+			'next'  => $offset + count( $page ),
+			'done'  => $offset + count( $page ) >= count( $this->units ),
+		);
+	}
+}
 
 /**
  * Google Merchant feed tests.
@@ -417,6 +470,67 @@ final class F2000CS_Unit_GoogleMerchantFeedTest extends F2000CS_Unit_TestCase {
 			)
 		)[0];
 		$this->assertCount( 0, $item->sale_price_effective_date, 'A sale without a schedule has no dates' );
+	}
+
+	// ------------------------------------------------------------------
+	// Whole build
+	// ------------------------------------------------------------------
+
+	/**
+	 * The real build job writes a well-formed feed with the new fields from the saved settings.
+	 *
+	 * @return void
+	 */
+	public function test_job_builds_the_feed() {
+		Marketplace_Registry::reset();
+		Marketplace_Registry::register( new Google_Merchant_Feed() );
+		update_option(
+			Google_Merchant_Feed::OPTION,
+			array(
+				'description_cleanup' => ".rechovyk-prod-guide\n/poshyreni-pytannia/",
+				'preferred_brands'    => 'Militex',
+			)
+		);
+
+		$feed   = Marketplace_Registry::get( 'google' );
+		$source = new F2000CS_Google_Array_Source(
+			array(
+				array(
+					'kind' => 'simple',
+					'row'  => $this->row(),
+				),
+				$this->group( 'Чорний' ),
+			)
+		);
+
+		try {
+			$result = Marketplace_Job::run( 'google', 30, $source );
+
+			$this->assertSame( 'done', $result['status'], (string) ( $result['message'] ?? '' ) );
+			$this->assertSame( 3, (int) $result['exported'] );
+
+			$path = Marketplace_Storage::path( $feed );
+			$this->assertTrue( Marketplace_Job::is_well_formed( $path ) );
+
+			$xml = (string) file_get_contents( $path );
+			$this->assertStringNotContainsString( 'Корисний гайд', $xml );
+			$this->assertSame( 3, substr_count( $xml, '<g:brand>Militex</g:brand>' ) );
+			$this->assertSame( 0, substr_count( $xml, '<g:brand>Kiborg' ) );
+			$this->assertStringContainsString( '<g:additional_image_link>https://shop.test/g1.jpg</g:additional_image_link>', $xml );
+			$this->assertStringContainsString( '<g:attribute_name>Склад</g:attribute_name>', $xml );
+		} finally {
+			$base = Marketplace_Storage::base_dir();
+
+			foreach ( is_dir( $base ) ? (array) glob( $base . '/*' ) : array() as $file ) {
+				unlink( (string) $file );
+			}
+
+			if ( is_dir( $base ) ) {
+				rmdir( $base );
+			}
+
+			Marketplace_Registry::reset();
+		}
 	}
 
 	// ------------------------------------------------------------------
