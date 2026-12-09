@@ -243,6 +243,9 @@ class Marketplace_WC_Source implements Marketplace_Unit_Source {
 			'Backorders allowed?'       => 'yes' === $backorders ? '1' : ( 'notify' === $backorders ? 'notify' : '0' ),
 			'Sale price'                => $on_sale ? (string) $product->get_sale_price( 'edit' ) : '',
 			'Regular price'             => (string) $product->get_regular_price( 'edit' ),
+			// Scheduled sale (ISO 8601), only while the sale price applies.
+			'Sale price dates from'     => $on_sale ? $this->sale_date( $product, 'from' ) : '',
+			'Sale price dates to'       => $on_sale ? $this->sale_date( $product, 'to' ) : '',
 			'Categories'                => $is_variation ? '' : $this->categories( $product ),
 			'Images'                    => $this->images( $product ),
 			'Parent'                    => $is_variation ? $this->parent_ref( $parent_product ) : '',
@@ -422,6 +425,25 @@ class Marketplace_WC_Source implements Marketplace_Unit_Source {
 		}
 
 		return rtrim( rtrim( number_format( $value, 3, '.', '' ), '0' ), '.' );
+	}
+
+	/**
+	 * Start or end of a scheduled sale.
+	 *
+	 * @param \WC_Product $product Product.
+	 * @param string      $end     from or to.
+	 * @return string ISO 8601 date, or '' when the sale has no such date.
+	 */
+	private function sale_date( $product, string $end ): string {
+		$getter = 'get_date_on_sale_' . $end;
+
+		if ( ! method_exists( $product, $getter ) ) {
+			return '';
+		}
+
+		$date = $product->$getter( 'edit' );
+
+		return is_object( $date ) && method_exists( $date, 'format' ) ? (string) $date->format( 'c' ) : '';
 	}
 
 	/**

@@ -34,11 +34,30 @@ class Google_Merchant_Feed extends Marketplace_Feed {
 	const MAX_PATTERN           = 100;
 	const MAX_PRODUCT_TYPE      = 750;
 	const MAX_ADDITIONAL_IMAGES = 10;
+	const MAX_DETAIL_NAME       = 140;
+	const MAX_DETAIL_VALUE      = 1000;
+	const MAX_PRODUCT_DETAILS   = 30;
 
 	/**
 	 * Brand values Google rejects as placeholders.
 	 */
-	const PLACEHOLDER_BRANDS = array( 'n/a', 'na', 'generic', 'no brand', 'nobrand', 'none', 'unknown', '-' );
+	const PLACEHOLDER_BRANDS = array( 'n/a', 'na', 'generic', 'no brand', 'nobrand', 'none', 'unknown', '-', 'без бренду', 'без бренда', 'невідомий виробник', 'невідомий', 'неизвестный производитель', 'неизвестный' );
+
+	/**
+	 * Attribute names that carry the brand, not a product detail.
+	 */
+	const BRAND_KEYS = array( 'виробник', 'бренд', 'производитель', 'brand', 'торгова марка', 'торговая марка' );
+
+	/**
+	 * Word stems that tell the gender in a product name or category.
+	 */
+	const FEMALE_WORDS = array( 'жіноч', 'женск', 'для жінок', 'для женщин' );
+	const MALE_WORDS   = array( 'чоловіч', 'мужск', 'для чоловіків', 'для мужчин' );
+
+	/**
+	 * Settings option of this feed (see Marketplace_Registry::option_name()).
+	 */
+	const OPTION = 'f2000cs_mp_google';
 
 	/**
 	 * Normalized attribute names for the optional apparel attributes.
@@ -90,6 +109,7 @@ class Google_Merchant_Feed extends Marketplace_Feed {
 		return array(
 			'basic'      => __( 'Магазин', 'factorial2000-catalog-sync' ),
 			'products'   => __( 'Товари', 'factorial2000-catalog-sync' ),
+			'content'    => __( 'Опис, фото й характеристики', 'factorial2000-catalog-sync' ),
 			'brand'      => __( 'Бренд', 'factorial2000-catalog-sync' ),
 			'apparel'    => __( 'Одяг і взуття', 'factorial2000-catalog-sync' ),
 			'categories' => __( 'Категорії Google', 'factorial2000-catalog-sync' ),
@@ -199,6 +219,34 @@ class Google_Merchant_Feed extends Marketplace_Feed {
 				'description' => __( 'За замовчуванням вони потрапляють у фід зі статусом out_of_stock, і Google показує їх як «немає в наявності» без переоцінювання.', 'factorial2000-catalog-sync' ),
 				'default'     => '0',
 			),
+			'description_cleanup'   => array(
+				'group'       => 'content',
+				'type'        => 'textarea',
+				'label'       => __( 'Прибрати з описів', 'factorial2000-catalog-sync' ),
+				'description' => __( 'Блоки, які мають сенс лише на сайті (гайди, посилання на FAQ). По одному правилу в рядку: «.назва-класу» — елемент з цим CSS-класом; «/шлях/» — абзац з посиланням на адресу, що містить цей шлях; будь-який інший текст — абзац, у якому він є.', 'factorial2000-catalog-sync' ),
+				'default'     => '',
+			),
+			'variation_images'      => array(
+				'group'       => 'content',
+				'type'        => 'preset',
+				'label'       => __( 'Додаткові фото різновидів', 'factorial2000-catalog-sync' ),
+				'description' => __( 'Різновид WooCommerce має одне своє фото. Решту (g:additional_image_link) можна взяти з галереї товару. Якщо різновиди відрізняються кольором, на фото галереї можуть бути інші кольори — тоді краще лише для товарів з одним кольором.', 'factorial2000-catalog-sync' ),
+				'default'     => 'single_color',
+				'options'     => array(
+					'single_color' => __( 'З галереї товару, якщо всі різновиди одного кольору', 'factorial2000-catalog-sync' ),
+					'always'       => __( 'Завжди з галереї товару', 'factorial2000-catalog-sync' ),
+					'never'        => __( 'Лише власні фото різновиду', 'factorial2000-catalog-sync' ),
+				),
+			),
+			'product_details'       => array(
+				'group'       => 'content',
+				'type'        => 'number',
+				'label'       => __( 'Характеристики (product_detail)', 'factorial2000-catalog-sync' ),
+				'description' => __( 'Скільки видимих атрибутів товару передати як g:product_detail (склад, сезон, країна тощо). Колір, розмір, матеріал, візерунок, стать і бренд ідуть окремими полями. 0 — не передавати.', 'factorial2000-catalog-sync' ),
+				'default'     => '10',
+				'min'         => 0,
+				'max'         => self::MAX_PRODUCT_DETAILS,
+			),
 			'default_brand'         => array(
 				'group'       => 'brand',
 				'type'        => 'preset',
@@ -214,11 +262,18 @@ class Google_Merchant_Feed extends Marketplace_Feed {
 					'label' => __( 'Свій бренд…', 'factorial2000-catalog-sync' ),
 				),
 			),
+			'preferred_brands'      => array(
+				'group'       => 'brand',
+				'type'        => 'text',
+				'label'       => __( 'Пріоритетні бренди', 'factorial2000-catalog-sync' ),
+				'description' => __( 'Google приймає один бренд на товар. Якщо в товара їх кілька («Kiborg, Militex»), береться перший із цього списку, а якщо жодного немає в списку — перший у товара. Через кому, без урахування регістру.', 'factorial2000-catalog-sync' ),
+				'default'     => '',
+			),
 			'gender'                => array(
 				'group'       => 'apparel',
 				'type'        => 'preset',
 				'label'       => __( 'Стать (gender)', 'factorial2000-catalog-sync' ),
-				'description' => __( 'Для одягу Google вимагає стать. Якщо у товара є атрибут «Стать», береться він; інакше — це значення для всіх товарів.', 'factorial2000-catalog-sync' ),
+				'description' => __( 'Для одягу Google вимагає стать. Якщо у товара є атрибут «Стать», береться він; інакше — стать із назви чи категорії («жіноча», «чоловічі»); інакше — це значення.', 'factorial2000-catalog-sync' ),
 				'default'     => '',
 				'options'     => array(
 					''       => __( 'Не вказувати', 'factorial2000-catalog-sync' ),
@@ -284,7 +339,133 @@ class Google_Merchant_Feed extends Marketplace_Feed {
 					'label' => __( 'Інше мета-поле…', 'factorial2000-catalog-sync' ),
 				),
 			),
+			'crawl_variation_pages' => array(
+				'group'       => 'advanced',
+				'type'        => 'checkbox',
+				'label'       => __( 'Сторінки різновидів', 'factorial2000-catalog-sync' ),
+				'checkbox'    => __( 'Дозволити Google сканувати сторінки різновидів', 'factorial2000-catalog-sync' ),
+				'description' => __( 'Посилання у фіді ведуть на сторінку різновиду (?attribute_pa_…=…). Merchant Center перевіряє цю сторінку, тому вона не має бути закрита в robots.txt чи через noindex. Додає Allow у robots.txt і знімає noindex Rank Math з таких сторінок.', 'factorial2000-catalog-sync' ),
+				'default'     => '0',
+			),
 		);
+	}
+
+	// ------------------------------------------------------------------
+	// Site hooks
+	// ------------------------------------------------------------------
+
+	/**
+	 * Hooks that keep the feed's landing pages crawlable.
+	 *
+	 * The settings are read only when a hook fires, so other requests do not load them.
+	 *
+	 * @return void
+	 */
+	public static function init(): void {
+		add_filter( 'robots_txt', array( __CLASS__, 'filter_robots_txt' ), 30, 2 );
+		add_filter( 'rank_math/frontend/robots', array( __CLASS__, 'filter_rank_math_robots' ), 99 );
+	}
+
+	/**
+	 * Whether the "crawl variation pages" setting is on.
+	 *
+	 * @return bool
+	 */
+	private static function crawl_variation_pages(): bool {
+		$saved = get_option( self::OPTION, array() );
+
+		return is_array( $saved ) && '1' === (string) ( $saved['crawl_variation_pages'] ?? '0' );
+	}
+
+	/**
+	 * Product URL base without slashes ("product" by default).
+	 *
+	 * @return string
+	 */
+	private static function product_base(): string {
+		$base = 'product';
+
+		if ( function_exists( 'wc_get_permalink_structure' ) ) {
+			$structure = (array) wc_get_permalink_structure();
+			$path      = trim( (string) ( $structure['product_base'] ?? '' ), '/' );
+
+			// "shop/%product_cat%" style bases cannot be written as one robots.txt prefix.
+			if ( '' !== $path && false === strpos( $path, '%' ) ) {
+				$base = $path;
+			}
+		}
+
+		return $base;
+	}
+
+	/**
+	 * Allow lines for variation URLs, added under "User-agent: *".
+	 *
+	 * @param string $output robots.txt.
+	 * @param bool   $is_public Whether the site is public.
+	 * @return string
+	 */
+	public static function filter_robots_txt( $output, $is_public = true ): string {
+		$output = (string) $output;
+
+		if ( ! $is_public || ! self::crawl_variation_pages() ) {
+			return $output;
+		}
+
+		$base  = self::product_base();
+		$lines = array();
+
+		// The second line covers language prefixes such as /ru/product/.
+		foreach ( array( '/' . $base . '/*?attribute_pa_', '/*/' . $base . '/*?attribute_pa_' ) as $path ) {
+			if ( false === strpos( $output, 'Allow: ' . $path ) ) {
+				$lines[] = 'Allow: ' . $path;
+			}
+		}
+
+		if ( ! $lines ) {
+			return $output;
+		}
+
+		$block = implode( "\n", $lines ) . "\n";
+		$with  = preg_replace( '/^(User-agent:\s*\*[ \t]*\r?\n)/mi', '$1' . $block, $output, 1, $count );
+
+		if ( is_string( $with ) && $count > 0 ) {
+			return $with;
+		}
+
+		return rtrim( $output ) . "\n\nUser-agent: *\n" . $block;
+	}
+
+	/**
+	 * Rank Math robots meta: a product page opened with variation attributes stays indexable.
+	 *
+	 * @param mixed $robots Robots directives.
+	 * @return mixed
+	 */
+	public static function filter_rank_math_robots( $robots ) {
+		if ( ! is_array( $robots ) || ! isset( $robots['noindex'] ) || ! function_exists( 'is_product' ) || ! is_product() ) {
+			return $robots;
+		}
+
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only check of the URL.
+		$keys          = array_keys( (array) $_GET );
+		$has_attribute = false;
+
+		foreach ( $keys as $key ) {
+			if ( 0 === strpos( (string) $key, 'attribute_' ) ) {
+				$has_attribute = true;
+				break;
+			}
+		}
+
+		if ( ! $has_attribute || ! self::crawl_variation_pages() ) {
+			return $robots;
+		}
+
+		unset( $robots['noindex'] );
+		$robots['index'] = 'index';
+
+		return $robots;
 	}
 
 	// ------------------------------------------------------------------
@@ -389,7 +570,8 @@ class Google_Merchant_Feed extends Marketplace_Feed {
 				break;
 
 			case 'lone':
-				$this->add_item( $res, (array) $unit['row'], $unit['parent'] ?? null, null, $settings );
+				// One variation: its colour is the only one, so the product gallery shows it.
+				$this->add_item( $res, (array) $unit['row'], $unit['parent'] ?? null, null, $settings, 'never' !== $settings['variation_images'] );
 				break;
 
 			case 'simple':
@@ -448,7 +630,11 @@ class Google_Merchant_Feed extends Marketplace_Feed {
 			$axis_list = Prom_Variations::group_variation_axis_list( $parent_row, $children );
 		}
 
-		foreach ( $children as $child ) {
+		$lang       = self::feed_language( $settings );
+		$all_params = array();
+		$colors     = array();
+
+		foreach ( $children as $i => $child ) {
 			$vid    = Marketplace_Text::clean( $child['ID'] ?? '' );
 			$params = array();
 
@@ -462,8 +648,54 @@ class Google_Merchant_Feed extends Marketplace_Feed {
 				}
 			}
 
-			$this->add_item( $res, $child, $parent_row, $params, $settings );
+			$all_params[ $i ] = $params;
+			$color            = Marketplace_Text::lower( self::color( self::pick_attribute( self::attribute_candidates( $child, $parent_row, $params ), 'color', $lang ) ) );
+
+			if ( '' !== $color ) {
+				$colors[ $color ] = true;
+			}
 		}
+
+		$mode            = (string) $settings['variation_images'];
+		$product_gallery = 'always' === $mode || ( 'single_color' === $mode && count( $colors ) <= 1 );
+
+		foreach ( $children as $i => $child ) {
+			$this->add_item( $res, $child, $parent_row, $all_params[ $i ], $settings, $product_gallery );
+		}
+	}
+
+	/**
+	 * Feed language.
+	 *
+	 * @param array<string,mixed> $settings Settings.
+	 * @return string "ru" or "uk"
+	 */
+	private static function feed_language( array $settings ): string {
+		return 'ru' === ( $settings['language'] ?? '' ) ? 'ru' : 'uk';
+	}
+
+	/**
+	 * Attribute pairs of an item: resolved variation values first, then its own, then the parent's.
+	 *
+	 * @param array<string,string>                 $row        Row.
+	 * @param array<string,string>|null            $parent_row Parent row.
+	 * @param array<int, array{0:string,1:string}> $params     Resolved variation attributes.
+	 * @return array<int, array{0:string,1:string}>
+	 */
+	private static function attribute_candidates( array $row, $parent_row, array $params ): array {
+		$candidates = $params;
+
+		foreach ( Prom_Variations::collect_params( $row, true ) as $pair ) {
+			$candidates[] = $pair;
+		}
+
+		if ( $parent_row ) {
+			foreach ( Prom_Variations::collect_params( $parent_row, true ) as $pair ) {
+				$candidates[] = $pair;
+			}
+		}
+
+		return $candidates;
 	}
 
 	/**
@@ -474,16 +706,17 @@ class Google_Merchant_Feed extends Marketplace_Feed {
 	 * @param array<string,string>|null                 $parent_row Parent row of a variation.
 	 * @param array<int, array{0:string,1:string}>|null $params     Resolved variation attributes.
 	 * @param array<string,mixed>                       $settings   Settings.
+	 * @param bool                                      $product_gallery Whether a variation may take more pictures from the product gallery.
 	 * @return void
 	 */
-	private function add_item( array &$res, array $row, $parent_row, $params, array $settings ): void {
+	private function add_item( array &$res, array $row, $parent_row, $params, array $settings, bool $product_gallery = false ): void {
 		if ( ! Prom_Feed::publish_ok( $row, $settings ) ) {
 			$this->skip( $res, 'unpublished', $row, $parent_row );
 
 			return;
 		}
 
-		list( $item, $reason ) = $this->compose_item( $row, $parent_row, null === $params ? array() : $params, $settings );
+		list( $item, $reason ) = $this->compose_item( $row, $parent_row, null === $params ? array() : $params, $settings, $product_gallery );
 
 		if ( null === $item ) {
 			$this->skip( $res, $reason, $row, $parent_row );
@@ -547,10 +780,11 @@ class Google_Merchant_Feed extends Marketplace_Feed {
 	 * @param array<string,string>|null            $parent_row Parent row of a variation.
 	 * @param array<int, array{0:string,1:string}> $params     Resolved variation attributes.
 	 * @param array<string,mixed>                  $settings   Settings.
+	 * @param bool                                 $product_gallery Whether a variation may take more pictures from the product gallery.
 	 * @return array{0:?string,1:string} Item XML (null when skipped) and the skip reason.
 	 */
-	private function compose_item( array $row, $parent_row, array $params, array $settings ): array {
-		$lang = 'ru' === $settings['language'] ? 'ru' : 'uk';
+	private function compose_item( array $row, $parent_row, array $params, array $settings, bool $product_gallery = false ): array {
+		$lang = self::feed_language( $settings );
 
 		// Name.
 		$name_raw = Marketplace_Text::clean( $row['Name'] ?? '' );
@@ -581,9 +815,11 @@ class Google_Merchant_Feed extends Marketplace_Feed {
 
 		// Price.
 		list( $price, $regular ) = Prom_Feed::pick_price( $row );
+		$price_row               = $row;
 
 		if ( null === $price && $parent_row ) {
 			list( $price, $regular ) = Prom_Feed::pick_price( $parent_row );
+			$price_row               = $parent_row;
 		}
 
 		if ( null === $price || $price <= 0 ) {
@@ -608,6 +844,11 @@ class Google_Merchant_Feed extends Marketplace_Feed {
 			return array( null, 'no_pictures' );
 		}
 
+		// A variation has one picture of its own: the rest may come from the product gallery.
+		if ( $parent_row && $product_gallery ) {
+			$images = array_slice( array_values( array_unique( array_merge( $images, Marketplace_Text::parse_image_list( $parent_row['Images'] ?? '', 1 + self::MAX_ADDITIONAL_IMAGES ) ) ) ), 0, 1 + self::MAX_ADDITIONAL_IMAGES );
+		}
+
 		// Availability.
 		$availability = self::availability( $row );
 
@@ -616,23 +857,12 @@ class Google_Merchant_Feed extends Marketplace_Feed {
 		}
 
 		// Attributes.
-		$candidates = $params;
-
-		foreach ( Prom_Variations::collect_params( $row, true ) as $pair ) {
-			$candidates[] = $pair;
-		}
-
-		if ( $parent_row ) {
-			foreach ( Prom_Variations::collect_params( $parent_row, true ) as $pair ) {
-				$candidates[] = $pair;
-			}
-		}
-
-		$color    = self::color( self::pick_attribute( $candidates, 'color', $lang ) );
-		$size     = self::truncate( self::pick_attribute( $candidates, 'size', $lang ), self::MAX_SIZE );
-		$material = self::truncate( self::pick_attribute( $candidates, 'material', $lang ), self::MAX_MATERIAL );
-		$pattern  = self::truncate( self::pick_attribute( $candidates, 'pattern', $lang ), self::MAX_PATTERN );
-		$gender   = self::gender( self::pick_attribute( $candidates, 'gender', $lang ), (string) $settings['gender'] );
+		$candidates = self::attribute_candidates( $row, $parent_row, $params );
+		$color      = self::color( self::pick_attribute( $candidates, 'color', $lang ) );
+		$size       = self::truncate( self::pick_attribute( $candidates, 'size', $lang ), self::MAX_SIZE );
+		$material   = self::truncate( self::pick_attribute( $candidates, 'material', $lang ), self::MAX_MATERIAL );
+		$pattern    = self::truncate( self::pick_attribute( $candidates, 'pattern', $lang ), self::MAX_PATTERN );
+		$name_text  = $title;
 
 		// A variation title must tell the variants apart.
 		if ( $parent_row ) {
@@ -647,7 +877,7 @@ class Google_Merchant_Feed extends Marketplace_Feed {
 
 		// Description: plain text, never empty.
 		$raw_description = Prom_Feed::pick_raw_description( $row, $parent_row );
-		$description     = '' !== $raw_description ? self::plain_text( self::pick_language( $raw_description, $lang ) ) : '';
+		$description     = '' !== $raw_description ? self::plain_text( Marketplace_Description_Cleanup::apply( self::pick_language( $raw_description, $lang ), Marketplace_Description_Cleanup::parse_rules( (string) $settings['description_cleanup'] ) ) ) : '';
 		$description     = self::truncate( '' !== $description ? $description : $title, self::MAX_DESCRIPTION );
 
 		// Categories.
@@ -660,6 +890,8 @@ class Google_Merchant_Feed extends Marketplace_Feed {
 		$paths     = Marketplace_Text::parse_category_paths( self::pick_language( $cats, $lang ) );
 		$deepest   = $paths ? $paths[ count( $paths ) - 1 ] : array();
 		$path_text = implode( ' > ', $deepest );
+
+		$gender = self::gender( self::pick_attribute( $candidates, 'gender', $lang ), $name_text . ' ' . $path_text, (string) $settings['gender'] );
 
 		// Identifiers.
 		$brand = self::brand( $row, $parent_row, $settings );
@@ -703,6 +935,12 @@ class Google_Merchant_Feed extends Marketplace_Feed {
 		if ( null !== $regular && $regular > $price ) {
 			$xml .= self::tag( $ind, 'g:price', $fmt( $regular ) );
 			$xml .= self::tag( $ind, 'g:sale_price', $fmt( $price ) );
+
+			$sale_dates = self::sale_dates( $price_row );
+
+			if ( '' !== $sale_dates ) {
+				$xml .= self::tag( $ind, 'g:sale_price_effective_date', $sale_dates );
+			}
 		} else {
 			$xml .= self::tag( $ind, 'g:price', $fmt( $price ) );
 		}
@@ -761,7 +999,107 @@ class Google_Merchant_Feed extends Marketplace_Feed {
 			$xml .= self::tag( $ind, 'g:pattern', $pattern );
 		}
 
+		$details = self::product_details( $row, $parent_row, $params, $lang, (int) $settings['product_details'] );
+
+		foreach ( $details as $detail ) {
+			$xml .= $ind . "<g:product_detail>\n";
+			$xml .= self::tag( $ind . '  ', 'g:section_name', 'Характеристики' );
+			$xml .= self::tag( $ind . '  ', 'g:attribute_name', $detail[0] );
+			$xml .= self::tag( $ind . '  ', 'g:attribute_value', $detail[1] );
+			$xml .= $ind . "</g:product_detail>\n";
+		}
+
 		return array( $xml . "      </item>\n", '' );
+	}
+
+	/**
+	 * Product details: visible attributes that have no field of their own.
+	 *
+	 * The product's (or parent's) visible attributes, then the values the variation is chosen by;
+	 * colour, size, material, pattern, gender and brand are left out, so is a list of choices.
+	 *
+	 * @param array<string,string>                 $row        Row.
+	 * @param array<string,string>|null            $parent_row Parent row.
+	 * @param array<int, array{0:string,1:string}> $params     Resolved variation attributes.
+	 * @param string                               $lang       Feed language.
+	 * @param int                                  $limit      How many.
+	 * @return array<int, array{0:string,1:string}> Name and value pairs.
+	 */
+	public static function product_details( array $row, $parent_row, array $params, string $lang, int $limit ): array {
+		$limit = min( $limit, self::MAX_PRODUCT_DETAILS );
+
+		if ( $limit <= 0 ) {
+			return array();
+		}
+
+		$pairs = Prom_Variations::collect_params( $row, false );
+
+		if ( $parent_row ) {
+			$pairs = array_merge( Prom_Variations::collect_params( $parent_row, false ), $pairs, $params );
+		}
+
+		$out  = array();
+		$seen = array();
+
+		foreach ( $pairs as $pair ) {
+			$name = Marketplace_Text::clean( self::plain_text( self::pick_language( (string) $pair[0], $lang ) ) );
+			$nk   = Prom_Variations::normalized_attr_key( $name );
+
+			if ( '' === $name || isset( $seen[ $nk ] ) ) {
+				continue;
+			}
+
+			$mapped = Prom_Variations::is_color_related_axis( $nk, $name )
+				|| Prom_Variations::is_size_related_axis( $nk, $name )
+				|| in_array( $nk, self::MATERIAL_KEYS, true )
+				|| in_array( $nk, self::PATTERN_KEYS, true )
+				|| in_array( $nk, self::GENDER_KEYS, true )
+				|| in_array( $nk, self::BRAND_KEYS, true );
+
+			if ( $mapped ) {
+				continue;
+			}
+
+			$value = Marketplace_Text::clean( self::plain_text( self::pick_language( (string) $pair[1], $lang ) ) );
+
+			// On a variation a list of values is the choice among variations, not this item's value.
+			if ( '' === $value || ( $parent_row && Prom_Variations::is_multi_choice_value( $value ) ) ) {
+				continue;
+			}
+
+			$seen[ $nk ] = true;
+			$out[]       = array( self::truncate( $name, self::MAX_DETAIL_NAME ), self::truncate( str_replace( '\\,', ',', $value ), self::MAX_DETAIL_VALUE ) );
+
+			if ( count( $out ) >= $limit ) {
+				break;
+			}
+		}
+
+		return $out;
+	}
+
+	/**
+	 * Sale price effective date (g:sale_price_effective_date) of a scheduled sale: "start/end", ISO 8601.
+	 *
+	 * Google needs both ends: a sale without an end date is not sent; one without a start date starts now.
+	 *
+	 * @param array<string,string> $row Row the price comes from.
+	 * @return string
+	 */
+	public static function sale_dates( array $row ): string {
+		$to = Marketplace_Text::clean( $row['Sale price dates to'] ?? '' );
+
+		if ( '' === $to || false === strtotime( $to ) ) {
+			return '';
+		}
+
+		$from = Marketplace_Text::clean( $row['Sale price dates from'] ?? '' );
+
+		if ( '' === $from || false === strtotime( $from ) ) {
+			$from = gmdate( 'Y-m-d\TH:i:sP' );
+		}
+
+		return $from . '/' . $to;
 	}
 
 	/**
@@ -866,7 +1204,9 @@ class Google_Merchant_Feed extends Marketplace_Feed {
 	 * @return string
 	 */
 	private static function brand( array $row, $parent_row, array $settings ): string {
-		foreach ( array( Prom_Feed::extract_vendor( $row, $parent_row ), Marketplace_Text::clean( Marketplace_Form::resolve( $settings['default_brand'] ?? '' ) ) ) as $brand ) {
+		$own = self::single_brand( Prom_Feed::extract_vendor( $row, $parent_row ), (string) ( $settings['preferred_brands'] ?? '' ) );
+
+		foreach ( array( $own, Marketplace_Text::clean( Marketplace_Form::resolve( $settings['default_brand'] ?? '' ) ) ) as $brand ) {
 			$brand = Marketplace_Text::clean( $brand );
 
 			if ( '' !== $brand && ! in_array( Marketplace_Text::lower( $brand ), self::PLACEHOLDER_BRANDS, true ) ) {
@@ -875,6 +1215,40 @@ class Google_Merchant_Feed extends Marketplace_Feed {
 		}
 
 		return '';
+	}
+
+	/**
+	 * One brand out of a list: Google takes a single brand per product.
+	 *
+	 * Placeholders are dropped, then the first preferred brand the product has wins,
+	 * else its first brand. Commas escaped as "\," belong to the brand name.
+	 *
+	 * @param string $value     Brand cell, may hold several brands separated by commas.
+	 * @param string $preferred Preferred brands, comma-separated.
+	 * @return string
+	 */
+	public static function single_brand( string $value, string $preferred ): string {
+		$brands = array();
+
+		foreach ( Marketplace_Text::split_escaped( $value ) as $part ) {
+			if ( ! in_array( Marketplace_Text::lower( $part ), self::PLACEHOLDER_BRANDS, true ) ) {
+				$brands[] = $part;
+			}
+		}
+
+		if ( ! $brands ) {
+			return '';
+		}
+
+		foreach ( Marketplace_Text::split_escaped( $preferred ) as $wanted ) {
+			foreach ( $brands as $brand ) {
+				if ( Marketplace_Text::lower( $brand ) === Marketplace_Text::lower( $wanted ) ) {
+					return $brand;
+				}
+			}
+		}
+
+		return $brands[0];
 	}
 
 	/**
@@ -977,13 +1351,48 @@ class Google_Merchant_Feed extends Marketplace_Feed {
 	}
 
 	/**
-	 * Gender: from the product attribute when it can be read, else the setting.
+	 * Gender: from the product attribute when it can be read, else from the name and
+	 * category ("жіноча", "чоловічі"), else the setting.
 	 *
 	 * @param string $attribute Attribute value.
+	 * @param string $text      Product name and category path.
 	 * @param string $fallback  Setting.
 	 * @return string male, female, unisex or ''
 	 */
-	private static function gender( string $attribute, string $fallback ): string {
+	public static function gender( string $attribute, string $text, string $fallback ): string {
+		$from_attribute = self::gender_from_attribute( $attribute );
+
+		if ( '' !== $from_attribute ) {
+			return $from_attribute;
+		}
+
+		$text   = Marketplace_Text::lower( $text );
+		$female = false;
+		$male   = false;
+
+		foreach ( self::FEMALE_WORDS as $word ) {
+			$female = $female || false !== mb_strpos( $text, $word );
+		}
+
+		foreach ( self::MALE_WORDS as $word ) {
+			$male = $male || false !== mb_strpos( $text, $word );
+		}
+
+		// "Чоловіча та жіноча" names both: that is unisex, the setting decides.
+		if ( $female !== $male ) {
+			return $female ? 'female' : 'male';
+		}
+
+		return in_array( $fallback, array( 'male', 'female', 'unisex' ), true ) ? $fallback : '';
+	}
+
+	/**
+	 * Gender from the product attribute.
+	 *
+	 * @param string $attribute Attribute value.
+	 * @return string male, female, unisex or ''
+	 */
+	private static function gender_from_attribute( string $attribute ): string {
 		$value = Marketplace_Text::lower( $attribute );
 
 		if ( '' !== $value ) {
@@ -1000,7 +1409,7 @@ class Google_Merchant_Feed extends Marketplace_Feed {
 			}
 		}
 
-		return in_array( $fallback, array( 'male', 'female', 'unisex' ), true ) ? $fallback : '';
+		return '';
 	}
 
 	/**

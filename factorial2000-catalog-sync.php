@@ -91,6 +91,7 @@ if ( function_exists( 'f2000cs_fs' ) ) {
 		require_once F2000CS_PATH . 'includes/marketplace/class-prom-characteristics.php';
 		require_once F2000CS_PATH . 'includes/marketplace/class-prom-term-values.php';
 		require_once F2000CS_PATH . 'includes/marketplace/class-prom-feed.php';
+		require_once F2000CS_PATH . 'includes/marketplace/class-marketplace-description-cleanup.php';
 		require_once F2000CS_PATH . 'includes/marketplace/class-google-merchant-feed.php';
 		require_once F2000CS_PATH . 'includes/marketplace/class-rozetka-feed.php';
 		require_once F2000CS_PATH . 'includes/marketplace/class-marketplace-form.php';
@@ -111,6 +112,7 @@ if ( function_exists( 'f2000cs_fs' ) ) {
 		require_once F2000CS_PATH . 'admin/page-marketplaces.php';
 		\F2000CS\Prom_Term_Values_Admin::init();
 		\F2000CS\Marketplace_Fields::init();
+		\F2000CS\Google_Merchant_Feed::init();
 	}
 	require_once F2000CS_PATH . 'admin/premium-upsell.php';
 
