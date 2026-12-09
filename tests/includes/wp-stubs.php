@@ -286,6 +286,14 @@ final class F2000CS_Test_State {
 	public static $inserted_posts = array();
 
 	/**
+	 * SKU => product id for wc_get_product_id_by_sku().
+	 *
+	 * @var array<string, int>
+	 */
+	public static $skus = array();
+
+
+	/**
 	 * Reset all state between tests.
 	 *
 	 * Hook registrations are kept: they are installed once at bootstrap
@@ -340,6 +348,7 @@ final class F2000CS_Test_State {
 		self::$post_parents        = array();
 		self::$variable_products   = array();
 		self::$inserted_posts      = array();
+		self::$skus                = array();
 
 		// Mirror a fresh WP request: no stale globals from previous tests.
 		unset( $GLOBALS['product'] );
@@ -1436,6 +1445,16 @@ if ( ! function_exists( 'wc_get_product' ) ) {
 		$id = (int) $product_id;
 
 		return F2000CS_Test_State::$products[ $id ] ?? null;
+	}
+}
+
+if ( ! function_exists( 'wc_get_product_id_by_sku' ) ) {
+	/**
+	 * @param string $sku SKU.
+	 * @return int
+	 */
+	function wc_get_product_id_by_sku( $sku ) {
+		return (int) ( F2000CS_Test_State::$skus[ (string) $sku ] ?? 0 );
 	}
 }
 

@@ -75,6 +75,15 @@ function f2000cs_uninstall_cleanup() {
 	delete_metadata( 'user', 0, 'f2000cs_last_import', '', true );
 	delete_metadata( 'term', 0, '_f2000cs_prom_value_map', '', true );
 
+	// Prom category sync (Pro): API key, settings, last report and the per-product category it read.
+	delete_option( 'f2000cs_prom_api_token' );
+	delete_option( 'f2000cs_prom_cat_sync' );
+	delete_option( 'f2000cs_prom_cat_sync_last' );
+	delete_transient( 'f2000cs_prom_cat_sync_lock' );
+	foreach ( array( '_f2000cs_prom_current_category_id', '_f2000cs_prom_current_category_name', '_f2000cs_prom_product_id', '_f2000cs_prom_current_category_synced' ) as $f2000cs_meta_key ) {
+		delete_metadata( 'post', 0, $f2000cs_meta_key, '', true );
+	}
+
 	// Remove leftover transients created during import sessions
 	delete_transient( 'f2000cs_import_variations_temp' );
 	delete_transient( 'f2000cs_selected_attributes_temp' );
@@ -146,6 +155,7 @@ function f2000cs_clear_marketplace_cron() {
 	wp_unschedule_hook( 'f2000cs_marketplace_build' );
 	wp_unschedule_hook( 'f2000cs_marketplace_continue' );
 	wp_unschedule_hook( 'f2000cs_marketplace_after_sync' );
+	wp_unschedule_hook( 'f2000cs_prom_category_sync' );
 }
 
 /**

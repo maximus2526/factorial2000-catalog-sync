@@ -1,0 +1,315 @@
+<?php
+/**
+ * Prom marketplace category sync (includes/marketplace/class-prom-category-sync.php).
+ *
+ * @package Factorial2000_Catalog_Sync
+ */
+
+use F2000CS\Prom_Category_Sync;
+
+/**
+ * Prom category sync tests.
+ */
+final class F2000CS_Unit_PromCategorySyncTest extends F2000CS_Unit_TestCase {
+
+	/**
+	 * Key, no pauses.
+	 *
+	 * @return void
+	 */
+	protected function setUp(): void {
+		parent::setUp();
+		update_option( Prom_Category_Sync::TOKEN_OPTION, 'secret-key' );
+		add_filter( 'f2000cs_prom_cat_sync_pause_ms', '__return_false' );
+	}
+
+	/**
+	 * Stub one products/list page.
+	 *
+	 * @param int   $last_id  last_id of the request (0 = first page).
+	 * @param array $products Products.
+	 * @param int   $code     HTTP code.
+	 * @return void
+	 */
+	private function page( int $last_id, array $products, int $code = 200 ): void {
+		$url = Prom_Category_Sync::API_BASE . '/products/list?limit=100' . ( $last_id > 0 ? '&last_id=' . $last_id : '' );
+
+		F2000CS_Test_State::$http_get_responses[ $url ] = array(
+			'response' => array( 'code' => $code ),
+			'body'     => (string) json_encode( array( 'products' => $products ) ),
+		);
+	}
+
+	/**
+	 * Prom product.
+	 *
+	 * @param int        $id       Prom id.
+	 * @param string     $external external_id.
+	 * @param string     $sku      SKU.
+	 * @param int|null   $cat      Category id (null = none).
+	 * @param string     $caption  Category name.
+	 * @return array
+	 */
+	private function item( int $id, string $external, string $sku = '', $cat = 100, string $caption = 'Ліхтарі' ): array {
+		return array(
+			'id'          => $id,
+			'external_id' => $external,
+			'sku'         => $sku,
+			'category'    => null === $cat ? null : array(
+				'id'      => $cat,
+				'caption' => $caption,
+			),
+		);
+	}
+
+	/**
+	 * Matching: external_id first, then the exact SKU, otherwise nothing.
+	 *
+	 * @return void
+	 */
+	public function test_match_by_external_id_then_sku() {
+		F2000CS_Test_State::$post_types[11]  = 'product';
+		F2000CS_Test_State::$post_types[999] = '';
+		F2000CS_Test_State::$skus['ABC-1']   = 22;
+
+		$this->assertSame( array( 11, 'external' ), Prom_Category_Sync::match( $this->item( 1, '11', 'ABC-1' ) ) );
+		$this->assertSame( array( 22, 'sku' ), Prom_Category_Sync::match( $this->item( 2, '999', 'ABC-1' ) ) );
+		$this->assertSame( array( 22, 'sku' ), Prom_Category_Sync::match( $this->item( 3, 'abc', 'ABC-1' ) ) );
+		$this->assertSame( array( 0, '' ), Prom_Category_Sync::match( $this->item( 4, '999', 'abc-1' ) ), 'SKU match is exact' );
+	}
+
+	/**
+	 * A full run pages by last_id, writes new meta and counts everything.
+	 *
+	 * @return void
+	 */
+	public function test_run_pages_and_writes_meta() {
+		$first = array();
+		for ( $i = 1; $i <= 100; $i++ ) {
+			F2000CS_Test_State::$post_types[ $i ] = 'product';
+			$first[]                              = $this->item( 1000 - $i, (string) $i );
+		}
+		F2000CS_Test_State::$post_types[500] = '';
+		$this->page( 0, $first );
+		$this->page(
+			900,
+			array(
+				$this->item( 899, '500', 'NOPE' ),
+				$this->item( 898, '50', '', null ),
+			)
+		);
+
+		$report = Prom_Category_Sync::run();
+
+		$this->assertSame( 'done', $report['status'] );
+		$this->assertSame( 2, $report['pages'] );
+		$this->assertSame( 102, $report['prom_total'] );
+		$this->assertSame( 101, $report['matched'] );
+		$this->assertSame( 1, $report['unmatched'] );
+		$this->assertSame( 1, $report['no_category'] );
+		$this->assertSame( 100, $report['new'] );
+		$this->assertSame( 0, $report['changed'] );
+		$this->assertSame( '100', get_post_meta( 7, Prom_Category_Sync::META_ID, true ) );
+		$this->assertSame( 'Ліхтарі', get_post_meta( 7, Prom_Category_Sync::META_NAME, true ) );
+		$this->assertSame( 993, get_post_meta( 7, Prom_Category_Sync::META_PROM_ID, true ) );
+		$this->assertGreaterThan( 0, get_post_meta( 7, Prom_Category_Sync::META_SYNCED, true ) );
+		$this->assertSame( '', get_post_meta( 7, '_f2000cs_prom_category_id', true ), 'The feed override is never written' );
+		$this->assertSame( 102, get_option( Prom_Category_Sync::LAST_OPTION )['prom_total'] );
+		$this->assertFalse( get_transient( Prom_Category_Sync::LOCK ) );
+	}
+
+	/**
+	 * A changed category is counted and listed with old → new.
+	 *
+	 * @return void
+	 */
+	public function test_changed_category_is_reported() {
+		F2000CS_Test_State::$post_types[5] = 'product';
+		F2000CS_Test_State::$post_types[6] = 'product';
+		update_post_meta( 5, Prom_Category_Sync::META_ID, '100' );
+		update_post_meta( 5, Prom_Category_Sync::META_NAME, 'Ліхтарі' );
+		update_post_meta( 6, Prom_Category_Sync::META_ID, '100' );
+		$this->page( 0, array( $this->item( 1, '5', '', 200, 'Плитоноски' ), $this->item( 2, '6' ) ) );
+
+		$report = Prom_Category_Sync::run();
+
+		$this->assertSame( 1, $report['changed'] );
+		$this->assertSame( 1, $report['unchanged'] );
+		$this->assertSame(
+			array(
+				'post_id'  => 5,
+				'old_id'   => '100',
+				'old_name' => 'Ліхтарі',
+				'new_id'   => '200',
+				'new_name' => 'Плитоноски',
+			),
+			$report['changes'][0]
+		);
+		$this->assertSame( '200', get_post_meta( 5, Prom_Category_Sync::META_ID, true ) );
+	}
+
+	/**
+	 * Dry run counts but writes nothing (meta, report, lock).
+	 *
+	 * @return void
+	 */
+	public function test_dry_run_writes_nothing() {
+		F2000CS_Test_State::$post_types[5] = 'product';
+		$this->page( 0, array( $this->item( 1, '5' ) ) );
+
+		$report = Prom_Category_Sync::run( array( 'dry_run' => true ) );
+
+		$this->assertSame( 'done', $report['status'] );
+		$this->assertSame( 1, $report['new'] );
+		$this->assertSame( '', get_post_meta( 5, Prom_Category_Sync::META_ID, true ) );
+		$this->assertFalse( get_option( Prom_Category_Sync::LAST_OPTION ) );
+	}
+
+	/**
+	 * A variation passes its category to the parent unless the parent matched itself.
+	 *
+	 * @return void
+	 */
+	public function test_variation_category_reaches_parent() {
+		F2000CS_Test_State::$post_types[31]   = 'product_variation';
+		F2000CS_Test_State::$post_parents[31] = 30;
+		F2000CS_Test_State::$post_types[41]   = 'product_variation';
+		F2000CS_Test_State::$post_parents[41] = 40;
+		F2000CS_Test_State::$post_types[40]   = 'product';
+		$this->page(
+			0,
+			array(
+				$this->item( 1, '31', '', 300, 'Берці' ),
+				$this->item( 2, '40', '', 400, 'Куртки' ),
+				$this->item( 3, '41', '', 500, 'Інше' ),
+			)
+		);
+
+		Prom_Category_Sync::run();
+
+		$this->assertSame( '300', get_post_meta( 30, Prom_Category_Sync::META_ID, true ) );
+		$this->assertSame( '', get_post_meta( 30, Prom_Category_Sync::META_PROM_ID, true ), 'Parent gets no Prom id of a variation' );
+		$this->assertSame( '400', get_post_meta( 40, Prom_Category_Sync::META_ID, true ), 'A directly matched parent keeps its own category' );
+		$this->assertSame( '500', get_post_meta( 41, Prom_Category_Sync::META_ID, true ) );
+	}
+
+	/**
+	 * An API failure on a later page aborts without writing anything.
+	 *
+	 * @return void
+	 */
+	public function test_api_error_writes_nothing() {
+		$first = array();
+		for ( $i = 1; $i <= 100; $i++ ) {
+			F2000CS_Test_State::$post_types[ $i ] = 'product';
+			$first[]                              = $this->item( 1000 - $i, (string) $i );
+		}
+		$this->page( 0, $first );
+		$this->page( 900, array(), 401 );
+
+		$report = Prom_Category_Sync::run();
+
+		$this->assertSame( 'error', $report['status'] );
+		$this->assertStringContainsString( '401', $report['message'] );
+		$this->assertStringNotContainsString( 'secret-key', (string) json_encode( get_option( Prom_Category_Sync::LAST_OPTION ) ) );
+		$this->assertSame( '', get_post_meta( 1, Prom_Category_Sync::META_ID, true ) );
+		$this->assertFalse( get_transient( Prom_Category_Sync::LOCK ) );
+	}
+
+	/**
+	 * The request carries the key as a bearer token.
+	 *
+	 * @return void
+	 */
+	public function test_no_key_is_an_error() {
+		delete_option( Prom_Category_Sync::TOKEN_OPTION );
+
+		$report = Prom_Category_Sync::run();
+
+		$this->assertSame( 'error', $report['status'] );
+		$this->assertSame( 'No Prom API key.', $report['message'] );
+	}
+
+	/**
+	 * A running sync blocks a second one.
+	 *
+	 * @return void
+	 */
+	public function test_lock_blocks_parallel_run() {
+		set_transient( Prom_Category_Sync::LOCK, 1 );
+
+		$this->assertSame( 'locked', Prom_Category_Sync::run()['status'] );
+	}
+
+	/**
+	 * Settings: defaults, validation, key kept out of autoload.
+	 *
+	 * @return void
+	 */
+	public function test_settings_and_schedule() {
+		delete_option( Prom_Category_Sync::SETTINGS_OPTION );
+		$this->assertSame(
+			array(
+				'enabled'   => false,
+				'frequency' => 'daily',
+			),
+			Prom_Category_Sync::settings()
+		);
+
+		$this->enable_pro();
+		Prom_Category_Sync::save_settings( true, 'weekly' );
+		$this->assertSame( 'weekly', Prom_Category_Sync::settings()['frequency'] );
+		$this->assertNotFalse( wp_next_scheduled( Prom_Category_Sync::CRON_HOOK ) );
+		$this->assertSame( 'weekly', wp_get_schedule( Prom_Category_Sync::CRON_HOOK ) );
+
+		Prom_Category_Sync::save_settings( true, 'hourly-bogus' );
+		$this->assertSame( 'daily', wp_get_schedule( Prom_Category_Sync::CRON_HOOK ) );
+
+		Prom_Category_Sync::save_settings( false, 'daily' );
+		$this->assertFalse( wp_next_scheduled( Prom_Category_Sync::CRON_HOOK ) );
+	}
+
+	/**
+	 * No schedule without a key or without Pro.
+	 *
+	 * @return void
+	 */
+	public function test_no_schedule_without_key_or_pro() {
+		Prom_Category_Sync::save_settings( true, 'daily' );
+		$this->assertFalse( wp_next_scheduled( Prom_Category_Sync::CRON_HOOK ), 'No Pro' );
+
+		$this->enable_pro();
+		Prom_Category_Sync::save_token( '' );
+		Prom_Category_Sync::sync_schedule();
+		$this->assertFalse( wp_next_scheduled( Prom_Category_Sync::CRON_HOOK ), 'No key' );
+	}
+
+	/**
+	 * The product box shows the stored category read-only.
+	 *
+	 * @return void
+	 */
+	public function test_meta_box_shows_category() {
+		update_post_meta( 9, Prom_Category_Sync::META_ID, '123' );
+		update_post_meta( 9, Prom_Category_Sync::META_NAME, 'Плитоноски' );
+		update_post_meta( 9, Prom_Category_Sync::META_PROM_ID, 777 );
+
+		$html = $this->capture(
+			static function () {
+				Prom_Category_Sync::render_meta_box( (object) array( 'ID' => 9 ) );
+			}
+		);
+
+		$this->assertStringContainsString( 'Плитоноски', $html );
+		$this->assertStringContainsString( '#123', $html );
+		$this->assertStringContainsString( 'cms/product/edit/777', $html );
+		$this->assertStringNotContainsString( '<input', $html );
+
+		$empty = $this->capture(
+			static function () {
+				Prom_Category_Sync::render_meta_box( (object) array( 'ID' => 10 ) );
+			}
+		);
+		$this->assertStringContainsString( 'Ще не завантажено', $empty );
+	}
+}
