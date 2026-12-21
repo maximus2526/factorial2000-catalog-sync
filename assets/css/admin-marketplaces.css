@@ -375,8 +375,21 @@
 	margin: 12px 0;
 }
 
+.f2000cs-marketplaces .f2000cs-prom-pricing-save-top {
+	margin-left: auto;
+}
+
 .f2000cs-marketplaces .f2000cs-prom-pricing-scroll {
 	max-height: 560px;
+	overflow: auto;
+	border: 1px solid #dcdcde;
+}
+
+.f2000cs-marketplaces .f2000cs-prom-pricing-table thead th {
+	position: sticky;
+	top: 0;
+	z-index: 2;
+	background: #fff;
 }
 
 .f2000cs-marketplaces .f2000cs-prom-pricing-table td {

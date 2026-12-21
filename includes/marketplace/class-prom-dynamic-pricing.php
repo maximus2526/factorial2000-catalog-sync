@@ -755,6 +755,7 @@ class Prom_Dynamic_Pricing {
 						<input type="search" class="regular-text f2000cs-prom-pricing-search" placeholder="<?php esc_attr_e( 'Пошук категорії або ID…', 'factorial2000-catalog-sync' ); ?>">
 						<button type="button" class="button f2000cs-prom-pricing-apply-all"><?php esc_html_e( 'Поставити % як у категорії для всіх', 'factorial2000-catalog-sync' ); ?></button>
 						<button type="button" class="button f2000cs-prom-pricing-reset-all"><?php esc_html_e( 'Скинути всі до 0%', 'factorial2000-catalog-sync' ); ?></button>
+						<button type="submit" class="button button-primary f2000cs-prom-pricing-save-top"><?php esc_html_e( 'Зберегти динамічні ціни', 'factorial2000-catalog-sync' ); ?></button>
 					</div>
 
 					<div class="f2000cs-mp-scroll f2000cs-prom-pricing-scroll">
