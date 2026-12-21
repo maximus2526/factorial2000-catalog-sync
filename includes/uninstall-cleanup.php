@@ -86,6 +86,7 @@ function f2000cs_uninstall_cleanup() {
 	delete_option( 'f2000cs_prom_id_fill_last' );
 	delete_option( 'f2000cs_prom_id_fill_state' );
 	delete_transient( 'f2000cs_prom_id_fill_lock' );
+	delete_option( 'f2000cs_prom_dynamic_pricing' );
 	foreach ( array( '_f2000cs_prom_current_category_id', '_f2000cs_prom_current_category_name', '_f2000cs_prom_product_id', '_f2000cs_prom_current_category_synced', '_f2000cs_prom_chars' ) as $f2000cs_meta_key ) {
 		delete_metadata( 'post', 0, $f2000cs_meta_key, '', true );
 	}

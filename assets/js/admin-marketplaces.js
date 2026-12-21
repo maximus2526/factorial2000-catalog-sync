@@ -744,4 +744,55 @@
 			filterRowState($row);
 		}
 	});
+
+	// Dynamic prices (ProSale): row button, apply-all, reset-all and search filter.
+	$(document).on('input change', '.f2000cs-prom-pricing-comm', function () {
+		var $row = $(this).closest('tr');
+		var val = $.trim(String($(this).val() || ''));
+
+		$row.find('.f2000cs-prom-pricing-apply-row').prop('disabled', val === '');
+	});
+
+	$(document).on('click', '.f2000cs-prom-pricing-apply-row', function () {
+		var $row = $(this).closest('tr');
+		var comm = $.trim(String($row.find('.f2000cs-prom-pricing-comm').val() || ''));
+
+		if (comm === '') {
+			return;
+		}
+
+		$row.find('.f2000cs-prom-pricing-type').val('margin');
+		$row.find('.f2000cs-prom-pricing-val').val(comm);
+	});
+
+	$(document).on('click', '.f2000cs-prom-pricing-apply-all', function () {
+		$('.f2000cs-prom-pricing-table tbody tr:visible').each(function () {
+			var $row = $(this);
+			var comm = $.trim(String($row.find('.f2000cs-prom-pricing-comm').val() || ''));
+
+			if (comm !== '') {
+				$row.find('.f2000cs-prom-pricing-type').val('margin');
+				$row.find('.f2000cs-prom-pricing-val').val(comm);
+			}
+		});
+	});
+
+	$(document).on('click', '.f2000cs-prom-pricing-reset-all', function () {
+		$('.f2000cs-prom-pricing-table tbody tr:visible').each(function () {
+			var $row = $(this);
+
+			$row.find('.f2000cs-prom-pricing-type').val('margin');
+			$row.find('.f2000cs-prom-pricing-val').val('0');
+		});
+	});
+
+	$(document).on('input search', '.f2000cs-prom-pricing-search', function () {
+		var q = $.trim(String($(this).val() || '')).toLowerCase();
+
+		$('.f2000cs-prom-pricing-table tbody tr').each(function () {
+			var text = String($(this).attr('data-search') || '');
+
+			$(this).toggle(q === '' || text.indexOf(q) !== -1);
+		});
+	});
 })(jQuery);

@@ -35,6 +35,11 @@ class Marketplace_WC_Source implements Marketplace_Unit_Source {
 	const PROM_CATEGORY_COLUMN = 'Meta: prom_category_id';
 
 	/**
+	 * Row column carrying the synced ProSale category id (_f2000cs_prom_current_category_id).
+	 */
+	const PROM_CURRENT_CATEGORY_COLUMN = 'Meta: prom_current_category_id';
+
+	/**
 	 * Values of the mpn_meta_key setting that are not a meta key: use the SKU.
 	 */
 	const MPN_SKU               = '__sku';
@@ -264,7 +269,8 @@ class Marketplace_WC_Source implements Marketplace_Unit_Source {
 		);
 
 		// Set on the product, not on variations: the feed falls back to the parent row.
-		$row[ self::PROM_CATEGORY_COLUMN ] = $is_variation ? '' : (string) $product->get_meta( self::PROM_CATEGORY_META, true );
+		$row[ self::PROM_CATEGORY_COLUMN ]         = $is_variation ? '' : (string) $product->get_meta( self::PROM_CATEGORY_META, true );
+		$row[ self::PROM_CURRENT_CATEGORY_COLUMN ] = $is_variation ? '' : (string) $product->get_meta( Prom_Category_Sync::META_ID, true );
 
 		// «Характеристики Prom» typed on the product, and the attributes its variations differ by.
 		$row[ Prom_Characteristics::COLUMN ]      = $is_variation ? '' : (string) $product->get_meta( Prom_Characteristics::META, true );

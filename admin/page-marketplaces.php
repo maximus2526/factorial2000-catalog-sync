@@ -18,6 +18,7 @@ use F2000CS\Marketplace_Text;
 use F2000CS\Prom_Categories;
 use F2000CS\Prom_Api;
 use F2000CS\Prom_Category_Sync;
+use F2000CS\Prom_Dynamic_Pricing;
 use F2000CS\Prom_Feed;
 use F2000CS\Prom_Id_Fill;
 use F2000CS\Rozetka_Feed;
@@ -921,6 +922,12 @@ function f2000cs_marketplaces_page() {
 			return;
 		}
 
+		if ( Prom_Dynamic_Pricing::VIEW === $view && $feed instanceof Prom_Feed && class_exists( Prom_Dynamic_Pricing::class ) ) {
+			Prom_Dynamic_Pricing::render_panel();
+			echo '</div>';
+			return;
+		}
+
 		$settings = Marketplace_Registry::settings( $id );
 		$info     = Marketplace_Storage::info( $feed );
 		$result   = Marketplace_Job::last_result( $id );
@@ -1064,6 +1071,16 @@ function f2000cs_marketplaces_page() {
 							<?php endif; ?>
 							<p class="description"><?php esc_html_e( 'Ключ API кабінету Prom і все, що з ним працює: поточна категорія кожного товару на Prom (за нею рахується комісія ProSale) і кнопка «Купити на Prom» із заповненням ID товарів.', 'factorial2000-catalog-sync' ); ?></p>
 							<p><a class="button" href="<?php echo esc_url( Prom_Api::panel_url() ); ?>"><?php esc_html_e( 'Налаштувати', 'factorial2000-catalog-sync' ); ?></a></p>
+						</td>
+					</tr>
+				<?php endif; ?>
+				<?php if ( $feed instanceof Prom_Feed && class_exists( Prom_Dynamic_Pricing::class ) ) : ?>
+					<tr>
+						<th scope="row"><?php esc_html_e( 'Динамічні ціни (ProSale)', 'factorial2000-catalog-sync' ); ?></th>
+						<td>
+							<p><?php echo esc_html( Prom_Dynamic_Pricing::summary() ); ?></p>
+							<p class="description"><?php esc_html_e( 'Підняття цін у вигрузці на Prom (маржа, націнка або фіксована сума) залежно від категорії ProSale товару. Застосовується поверх ціни сайту одночасно з «Оновленням XML».', 'factorial2000-catalog-sync' ); ?></p>
+							<p><a class="button" href="<?php echo esc_url( Prom_Dynamic_Pricing::panel_url() ); ?>"><?php esc_html_e( 'Динамічні ціни', 'factorial2000-catalog-sync' ); ?></a></p>
 						</td>
 					</tr>
 				<?php endif; ?>

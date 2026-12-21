@@ -366,3 +366,35 @@
 .f2000cs-marketplaces .f2000cs-mp-progress {
 	margin-left: 10px;
 }
+
+.f2000cs-marketplaces .f2000cs-prom-pricing-toolbar {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	margin: 12px 0;
+}
+
+.f2000cs-marketplaces .f2000cs-prom-pricing-scroll {
+	max-height: 560px;
+}
+
+.f2000cs-marketplaces .f2000cs-prom-pricing-table td {
+	vertical-align: middle;
+}
+
+.f2000cs-marketplaces .f2000cs-prom-pricing-col-comm {
+	width: 130px;
+}
+
+.f2000cs-marketplaces .f2000cs-prom-pricing-col-type {
+	width: 175px;
+}
+
+.f2000cs-marketplaces .f2000cs-prom-pricing-col-val {
+	width: 110px;
+}
+
+.f2000cs-marketplaces .f2000cs-prom-pricing-col-act {
+	width: 140px;
+}

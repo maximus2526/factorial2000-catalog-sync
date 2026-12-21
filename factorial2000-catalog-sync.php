@@ -103,6 +103,7 @@ if ( function_exists( 'f2000cs_fs' ) ) {
 		require_once F2000CS_PATH . 'includes/marketplace/class-marketplace-fields.php';
 		require_once F2000CS_PATH . 'includes/marketplace/class-prom-api.php';
 		require_once F2000CS_PATH . 'includes/marketplace/class-prom-category-sync.php';
+		require_once F2000CS_PATH . 'includes/marketplace/class-prom-dynamic-pricing.php';
 		require_once F2000CS_PATH . 'includes/marketplace/class-prom-id-fill.php';
 		require_once F2000CS_PATH . 'includes/marketplace/class-prom-chars-exchange.php';
 		require_once F2000CS_PATH . 'includes/marketplace/class-prom-cli.php';

@@ -937,6 +937,28 @@ class Prom_Feed extends Marketplace_Feed {
 		return Prom_Categories::sanitize_id( self::portal_category_for_paths( $paths, $settings ) );
 	}
 
+	/**
+	 * ProSale category id used for dynamic pricing: the live category synced from Prom API
+	 * (a variation takes its parent's), falling back to the feed's portal category.
+	 *
+	 * @param array<string,string>           $row        Row.
+	 * @param array<string,string>|null      $parent_row Parent row.
+	 * @param array<int, array<int, string>> $paths      Category paths of the offer.
+	 * @param array<string,mixed>            $settings   Settings.
+	 * @return string
+	 */
+	public static function prosale_category_for_row( array $row, $parent_row, array $paths, array $settings ): string {
+		foreach ( array( $row, $parent_row ) as $source ) {
+			$synced = is_array( $source ) ? Prom_Categories::sanitize_id( $source[ Marketplace_WC_Source::PROM_CURRENT_CATEGORY_COLUMN ] ?? '' ) : '';
+
+			if ( '' !== $synced ) {
+				return $synced;
+			}
+		}
+
+		return self::portal_category_for_row( $row, $parent_row, $paths, $settings );
+	}
+
 	// ------------------------------------------------------------------
 	// Offers
 	// ------------------------------------------------------------------
@@ -1002,10 +1024,6 @@ class Prom_Feed extends Marketplace_Feed {
 			return array( null, 1 );
 		}
 
-		$discount_seed = '' !== $group_id ? $group_id : (string) ( $row['ID'] ?? $row['SKU'] ?? '' );
-
-		list( $price, $old_price ) = self::with_fake_discount( $price, $old_price, $settings, $discount_seed );
-
 		$max    = (int) ( $settings['max_pictures'] ?? 10 );
 		$images = Marketplace_Text::parse_image_list( $row['Images'] ?? '', $max );
 
@@ -1040,6 +1058,15 @@ class Prom_Feed extends Marketplace_Feed {
 
 			return array( null, 1 );
 		}
+
+		if ( class_exists( Prom_Dynamic_Pricing::class ) ) {
+			$prosale_cat               = self::prosale_category_for_row( $row, $parent_row, $category_paths, $settings );
+			list( $price, $old_price ) = Prom_Dynamic_Pricing::apply_pair( $price, $old_price, $prosale_cat );
+		}
+
+		$discount_seed = '' !== $group_id ? $group_id : (string) ( $row['ID'] ?? $row['SKU'] ?? '' );
+
+		list( $price, $old_price ) = self::with_fake_discount( $price, $old_price, $settings, $discount_seed );
 
 		$offer_id = Marketplace_Text::clean( $row['ID'] ?? '' );
 
