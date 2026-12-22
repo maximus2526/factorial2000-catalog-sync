@@ -252,6 +252,12 @@ Pro features moved to a separate Pro build. If you use a Pro license, stock quan
 
 == Changelog ==
 
+= 0.7.12 =
+Pro:
+* New in the Google Merchant feed: product characteristics (`g:product_detail`), dates of a scheduled sale, more variation pictures from the product gallery when variations differ by size only, and removing site-only text from descriptions. On by default for new feeds only (description clean-up is off until you fill it in); a feed with saved settings stays as it was until you change them.
+* New: the Google feed can detect the gender from the product name and category — «Визначати автоматично» in the «Стать» setting. A gender you have chosen stays.
+* Changed: the Google feed sends one brand per product instead of a list, drops placeholders such as «Без бренду», and also reads the brand from the attributes «Торгова марка», «Производитель» and «Brand». This applies to existing feeds too.
+
 = 0.7.11 =
 Free:
 * Page cache: after a sync, LiteSpeed Cache and WP Rocket purge only the pages of products that changed (the whole site when too many changed); the shop and front page cache lifetime is shortened only when yours is longer.

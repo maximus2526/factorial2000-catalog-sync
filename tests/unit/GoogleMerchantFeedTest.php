@@ -1,7 +1,7 @@
 <?php
 /**
  * Google Merchant feed: description cleanup, brand, variation pictures, gender,
- * product details, sale dates and the crawl hooks.
+ * product details, sale dates and what an update leaves as it was.
  *
  * @package Factorial2000_Catalog_Sync
  */
@@ -13,6 +13,7 @@ use F2000CS\Marketplace_Job;
 use F2000CS\Marketplace_Registry;
 use F2000CS\Marketplace_Storage;
 use F2000CS\Marketplace_Unit_Source;
+use F2000CS\Prom_Characteristics;
 
 /**
  * Source that serves fixed units, a page at a time.
@@ -255,6 +256,26 @@ final class F2000CS_Unit_GoogleMerchantFeedTest extends F2000CS_Unit_TestCase {
 	}
 
 	/**
+	 * A description the rules leave empty gives way to the short one, not to the title.
+	 *
+	 * @return void
+	 */
+	public function test_cleaned_away_description_falls_back_to_the_short_one() {
+		$unit = array(
+			'kind' => 'simple',
+			'row'  => $this->row(
+				array(
+					'Description'       => '<p>Лише для сайту</p>',
+					'Short description' => 'Короткий опис',
+				)
+			),
+		);
+
+		$this->assertSame( 'Короткий опис', (string) $this->items( $unit, array( 'description_cleanup' => 'Лише для сайту' ) )[0]->description );
+		$this->assertSame( 'Лише для сайту', (string) $this->items( $unit )[0]->description );
+	}
+
+	/**
 	 * The feed applies the setting; without it the description is as before.
 	 *
 	 * @return void
@@ -327,12 +348,15 @@ final class F2000CS_Unit_GoogleMerchantFeedTest extends F2000CS_Unit_TestCase {
 	// ------------------------------------------------------------------
 
 	/**
-	 * Single-colour group: variations get the product gallery without duplicates.
+	 * Variations that differ by size only get the product gallery without duplicates.
 	 *
 	 * @return void
 	 */
 	public function test_variation_pictures_from_product_gallery() {
-		$items = $this->items( $this->group( 'Чорний' ) );
+		$group                                   = $this->group( 'Чорний' );
+		$group['parent']['Attribute 4 value(s)'] = 'Чорний';
+
+		$items = $this->items( $group );
 
 		$this->assertCount( 2, $items );
 		$this->assertSame( 'https://shop.test/main.jpg', (string) $items[0]->image_link );
@@ -340,12 +364,13 @@ final class F2000CS_Unit_GoogleMerchantFeedTest extends F2000CS_Unit_TestCase {
 		$this->assertSame( 'https://shop.test/v22.jpg', (string) $items[1]->image_link, 'The own picture stays the main one' );
 		$this->assertSame( array( 'https://shop.test/main.jpg', 'https://shop.test/g1.jpg', 'https://shop.test/g2.jpg' ), $this->extra_images( $items[1] ) );
 
-		$items = $this->items( $this->group( 'Чорний' ), array( 'variation_images' => 'never' ) );
+		$items = $this->items( $group, array( 'variation_images' => 'never' ) );
 		$this->assertSame( array(), $this->extra_images( $items[0] ) );
 	}
 
 	/**
-	 * Groups of several colours keep the own picture only, unless "always".
+	 * Groups of several colours keep the own picture only; "always" leaves out the main
+	 * picture of another colour.
 	 *
 	 * @return void
 	 */
@@ -355,7 +380,86 @@ final class F2000CS_Unit_GoogleMerchantFeedTest extends F2000CS_Unit_TestCase {
 		$this->assertSame( 'Олива', (string) $items[1]->color );
 
 		$items = $this->items( $this->group( 'Олива' ), array( 'variation_images' => 'always' ) );
-		$this->assertCount( 3, $this->extra_images( $items[1] ) );
+		$this->assertSame( array( 'https://shop.test/g1.jpg', 'https://shop.test/g2.jpg' ), $this->extra_images( $items[1] ) );
+	}
+
+	/**
+	 * Variations by flavour or by a colour code differ by more than size, whatever g:color says.
+	 *
+	 * @return void
+	 */
+	public function test_variation_pictures_without_a_colour() {
+		foreach ( array( array( 'Смак', 'Полуниця', 'Шоколад' ), array( 'Колір', '01', '02' ) ) as $axis ) {
+			$group                                   = $this->group( $axis[2] );
+			$group['parent']['Attribute 4 name']     = $axis[0];
+			$group['parent']['Attribute 4 value(s)'] = $axis[1] . ', ' . $axis[2];
+
+			foreach ( array( 0, 1 ) as $i ) {
+				$group['children'][ $i ]['Attribute 1 name']     = $axis[0];
+				$group['children'][ $i ]['Attribute 1 value(s)'] = $axis[ $i + 1 ];
+			}
+
+			foreach ( $this->items( $group ) as $item ) {
+				$this->assertSame( array(), $this->extra_images( $item ), $axis[0] );
+			}
+		}
+	}
+
+	/**
+	 * A colour the filter rules drop (or an unpublished one) does not come back as a picture.
+	 *
+	 * @return void
+	 */
+	public function test_variation_pictures_of_an_excluded_colour() {
+		$group                     = $this->group( 'Червоний' );
+		$group['parent']['Images'] = 'https://shop.test/main.jpg, https://shop.test/g1.jpg, https://shop.test/v22.jpg';
+		$settings                  = array(
+			'exclude_rules' => (string) json_encode(
+				array(
+					array(
+						'action' => 'exclude',
+						'field'  => 'attribute',
+						'attr'   => 'Колір',
+						'op'     => 'is',
+						'value'  => 'Червоний',
+					),
+				)
+			),
+		);
+
+		foreach ( array( 'size_only', 'always' ) as $mode ) {
+			$settings['variation_images'] = $mode;
+			$expected                     = 'always' === $mode ? array( 'https://shop.test/g1.jpg' ) : array();
+
+			list( $unit, $dropped ) = ( new Google_Merchant_Feed() )->apply_exclusions( $group, $settings );
+			$items                  = $this->items( $unit, $settings );
+
+			$this->assertSame( 1, $dropped );
+			$this->assertCount( 1, $items );
+			$this->assertSame( $expected, $this->extra_images( $items[0] ), $mode );
+
+			$draft                             = $group;
+			$draft['children'][1]['Published'] = '0';
+			$items                             = $this->items( $draft, $settings );
+			$this->assertCount( 1, $items );
+			$this->assertSame( $expected, $this->extra_images( $items[0] ), $mode . ', unpublished' );
+		}
+	}
+
+	/**
+	 * The product's own list of axes is preferred to the attributes the variations carry.
+	 *
+	 * @return void
+	 */
+	public function test_variation_pictures_use_the_product_axes() {
+		$group = $this->group( 'Чорний' );
+
+		$group['parent']['Attribute 4 value(s)']               = 'Чорний';
+		$group['parent'][ Prom_Characteristics::AXES_COLUMN ] = 'Розмір|Смак';
+		$this->assertSame( array(), $this->extra_images( $this->items( $group )[1] ), 'An axis with unknown options' );
+
+		$group['parent'][ Prom_Characteristics::AXES_COLUMN ] = 'Розмір';
+		$this->assertCount( 3, $this->extra_images( $this->items( $group )[1] ) );
 	}
 
 	// ------------------------------------------------------------------
@@ -363,24 +467,45 @@ final class F2000CS_Unit_GoogleMerchantFeedTest extends F2000CS_Unit_TestCase {
 	// ------------------------------------------------------------------
 
 	/**
-	 * Attribute, then name and category, then the setting.
+	 * A saved gender wins; "auto" reads the name, then the category.
 	 *
 	 * @return void
 	 */
 	public function test_gender() {
-		$this->assertSame( 'male', Google_Merchant_Feed::gender( 'Чоловіча', 'Футболка жіноча', 'unisex' ), 'The attribute wins' );
-		$this->assertSame( 'female', Google_Merchant_Feed::gender( '', 'Футболка жіноча Одяг > Футболки', 'unisex' ) );
-		$this->assertSame( 'female', Google_Merchant_Feed::gender( '', 'Футболка Жіночий одяг > Футболки', 'unisex' ) );
-		$this->assertSame( 'male', Google_Merchant_Feed::gender( '', 'Штани чоловічі', 'unisex' ) );
-		$this->assertSame( 'unisex', Google_Merchant_Feed::gender( '', 'Шкарпетки чоловічі та жіночі', 'unisex' ), 'Both: the setting' );
-		$this->assertSame( 'unisex', Google_Merchant_Feed::gender( '', 'Рюкзак', 'unisex' ) );
-		$this->assertSame( '', Google_Merchant_Feed::gender( '', 'Рюкзак', '' ) );
+		$this->assertSame( 'male', Google_Merchant_Feed::gender( 'Чоловіча', 'Футболка жіноча', '', 'auto' ), 'The attribute wins' );
+		$this->assertSame( 'unisex', Google_Merchant_Feed::gender( '', 'Футболка жіноча', 'Жіночий одяг', 'unisex' ), 'A chosen gender wins' );
+		$this->assertSame( '', Google_Merchant_Feed::gender( '', 'Футболка жіноча', 'Жіночий одяг', '' ) );
+
+		$auto = array(
+			array( 'Футболка жіноча', 'Одяг > Футболки', 'female' ),
+			array( 'Футболка', 'Жіночий одяг > Футболки', 'female' ),
+			array( 'Штани чоловічі', '', 'male' ),
+			array( 'Жіноча футболка', 'Чоловічий та жіночий одяг', 'female' ),
+			array( 'Футболка унісекс', 'Чоловічий одяг', 'unisex' ),
+			array( 'Футболка унисекс', 'Мужская одежда', 'unisex' ),
+			array( 'Шкарпетки чоловічі та жіночі', '', 'unisex' ),
+			array( 'Футболка', 'Чоловічий та жіночий одяг', '' ),
+			array( 'Футболка', 'Одяг унісекс', 'unisex' ),
+			array( 'Рюкзак', '', '' ),
+		);
+
+		foreach ( $auto as $case ) {
+			$this->assertSame( $case[2], Google_Merchant_Feed::gender( '', $case[0], $case[1], 'auto' ), $case[0] . ' / ' . $case[1] );
+		}
 
 		$unit = array(
 			'kind' => 'simple',
-			'row'  => $this->row( array( 'Name' => 'Футболка жіноча' ) ),
+			'row'  => $this->row(
+				array(
+					'Name'                 => 'Футболка',
+					'Categories'           => 'Чоловічий одяг',
+					'Attribute 5 name'     => 'Стать',
+					'Attribute 5 value(s)' => 'Чоловіча, Жіноча',
+				)
+			),
 		);
-		$this->assertSame( 'female', (string) $this->items( $unit, array( 'gender' => 'unisex' ) )[0]->gender );
+		$this->assertSame( 'unisex', (string) $this->items( $unit, array( 'gender' => 'auto' ) )[0]->gender, 'An attribute with both' );
+		$this->assertSame( 'female', (string) $this->items( $unit, array( 'gender' => 'female' ) )[0]->gender );
 	}
 
 	// ------------------------------------------------------------------
@@ -397,17 +522,16 @@ final class F2000CS_Unit_GoogleMerchantFeedTest extends F2000CS_Unit_TestCase {
 
 		$this->assertSame(
 			array( array( 'Склад', '100% бавовна' ), array( 'Сезон', 'Літо' ) ),
-			Google_Merchant_Feed::product_details( $row, null, array(), 'uk', 10 ),
+			Google_Merchant_Feed::product_details( $row, null, array(), 'uk' ),
 			'Brand, colour and hidden attributes are left out'
 		);
-		$this->assertSame( array( array( 'Склад', '100% бавовна' ) ), Google_Merchant_Feed::product_details( $row, null, array(), 'uk', 1 ) );
-		$this->assertSame( array(), Google_Merchant_Feed::product_details( $row, null, array(), 'uk', 0 ) );
 
 		$items  = $this->items(
 			array(
 				'kind' => 'simple',
 				'row'  => $row,
-			)
+			),
+			array( 'product_details' => '1' )
 		);
 		$detail = $items[0]->product_detail[0];
 		$this->assertSame( 'Характеристики', (string) $detail->section_name );
@@ -427,10 +551,98 @@ final class F2000CS_Unit_GoogleMerchantFeedTest extends F2000CS_Unit_TestCase {
 		$parent['Attribute 7 value(s)'] = 'Короткий, Довгий';
 		$parent['Attribute 7 visible']  = '1';
 
-		$details = Google_Merchant_Feed::product_details( array( 'ID' => '11' ), $parent, array( array( 'Довжина рукава', 'Короткий' ) ), 'uk', 10 );
+		$child                          = array(
+			'ID'                   => '11',
+			'Attribute 1 name'     => 'Довжина рукава',
+			'Attribute 1 value(s)' => 'Короткий',
+		);
+
+		$details = Google_Merchant_Feed::product_details( $child, $parent, array( array( 'Довжина рукава', 'Короткий' ) ), 'uk' );
 
 		$this->assertContains( array( 'Довжина рукава', 'Короткий' ), $details );
 		$this->assertNotContains( array( 'Довжина рукава', 'Короткий, Довгий' ), $details );
+	}
+
+	/**
+	 * A list that is not a choice among variations is a detail of each of them.
+	 *
+	 * @return void
+	 */
+	public function test_variation_details_keep_other_lists() {
+		$group = $this->group( 'Олива' );
+
+		$group['parent']['Attribute 2 value(s)'] = '95% бавовна, 5% еластан';
+		$group['parent']['Attribute 3 value(s)'] = 'Осінь, Зима';
+
+		foreach ( $this->items( $group, array( 'product_details' => '1' ) ) as $item ) {
+			$details = array();
+
+			foreach ( $item->product_detail as $detail ) {
+				$details[ (string) $detail->attribute_name ] = (string) $detail->attribute_value;
+			}
+
+			$this->assertSame(
+				array(
+					'Склад' => '95% бавовна, 5% еластан',
+					'Сезон' => 'Осінь, Зима',
+				),
+				$details
+			);
+		}
+	}
+
+	/**
+	 * A list of materials does not fit g:material: it goes to the details instead of nowhere.
+	 *
+	 * @return void
+	 */
+	public function test_material_list_is_a_detail() {
+		$unit = array(
+			'kind' => 'simple',
+			'row'  => $this->row(
+				array(
+					'Attribute 2 name'     => 'Матеріал',
+					'Attribute 2 value(s)' => 'Бавовна, Поліестер',
+				)
+			),
+		);
+		$item = $this->items( $unit, array( 'product_details' => '1' ) )[0];
+
+		$this->assertCount( 0, $item->material );
+		$this->assertSame( 'Матеріал', (string) $item->product_detail[0]->attribute_name );
+		$this->assertSame( 'Бавовна, Поліестер', (string) $item->product_detail[0]->attribute_value );
+
+		$unit['row']['Attribute 2 value(s)'] = 'Бавовна';
+
+		$item = $this->items( $unit, array( 'product_details' => '1' ) )[0];
+		$this->assertSame( 'Бавовна', (string) $item->material );
+		$this->assertSame( 'Сезон', (string) $item->product_detail[0]->attribute_name, 'Not twice' );
+	}
+
+	/**
+	 * Every brand attribute name gives the brand and is not a detail.
+	 *
+	 * @return void
+	 */
+	public function test_brand_attribute_names() {
+		foreach ( array( 'Виробник', 'Бренд', 'Производитель', 'Brand', 'Торгова марка', 'Торговая марка' ) as $name ) {
+			$row  = $this->row(
+				array(
+					'Attribute 1 name'     => $name,
+					'Attribute 1 value(s)' => 'Acme',
+				)
+			);
+			$item = $this->items(
+				array(
+					'kind' => 'simple',
+					'row'  => $row,
+				),
+				array( 'product_details' => '1' )
+			)[0];
+
+			$this->assertSame( 'Acme', (string) $item->brand, $name );
+			$this->assertSame( 'Склад', (string) $item->product_detail[0]->attribute_name, $name );
+		}
 	}
 
 	// ------------------------------------------------------------------
@@ -461,7 +673,9 @@ final class F2000CS_Unit_GoogleMerchantFeedTest extends F2000CS_Unit_TestCase {
 		$this->assertSame( '2026-12-01T00:00:00+02:00/2026-12-31T23:59:59+02:00', (string) $item->sale_price_effective_date );
 
 		$this->assertSame( '', Google_Merchant_Feed::sale_dates( array( 'Sale price dates from' => '2026-12-01T00:00:00+02:00' ) ), 'No end: not sent' );
-		$this->assertMatchesRegularExpression( '#^\d{4}-\d\d-\d\dT[\d:]+\+00:00/2026-12-31T23:59:59\+02:00$#', Google_Merchant_Feed::sale_dates( array( 'Sale price dates to' => '2026-12-31T23:59:59+02:00' ) ) );
+		$this->assertSame( '', Google_Merchant_Feed::sale_dates( array( 'Sale price dates to' => 'soon' ) ) );
+		$this->assertSame( '', Google_Merchant_Feed::sale_dates( array( 'Sale price dates to' => '2020-12-31T23:59:59+02:00' ) ), 'Already over' );
+		$this->assertMatchesRegularExpression( '#^\d{4}-\d\d-\d\dT00:00:00\+02:00/2099-12-31T23:59:59\+02:00$#', Google_Merchant_Feed::sale_dates( array( 'Sale price dates to' => '2099-12-31T23:59:59+02:00' ) ), 'No start: midnight, the same all day' );
 
 		$item = $this->items(
 			array(
@@ -489,6 +703,8 @@ final class F2000CS_Unit_GoogleMerchantFeedTest extends F2000CS_Unit_TestCase {
 			array(
 				'description_cleanup' => ".rechovyk-prod-guide\n/poshyreni-pytannia/",
 				'preferred_brands'    => 'Militex',
+				'variation_images'    => 'always',
+				'product_details'     => '1',
 			)
 		);
 
@@ -547,17 +763,52 @@ final class F2000CS_Unit_GoogleMerchantFeedTest extends F2000CS_Unit_TestCase {
 		$defaults = $feed->with_defaults( array() );
 
 		$this->assertSame( '', $defaults['description_cleanup'] );
-		$this->assertSame( 'single_color', $defaults['variation_images'] );
-		$this->assertSame( '10', $defaults['product_details'] );
+		$this->assertSame( 'size_only', $defaults['variation_images'] );
+		$this->assertSame( '1', $defaults['product_details'] );
+		$this->assertSame( '1', $defaults['sale_dates'] );
+		$this->assertSame( '', $defaults['gender'] );
 		$this->assertSame( '', $defaults['preferred_brands'] );
+
+		$old = $feed->with_defaults( array( 'gender' => 'male' ) );
+		$this->assertSame( 'never', $old['variation_images'] );
+		$this->assertSame( '0', $old['product_details'] );
+		$this->assertSame( '0', $old['sale_dates'] );
+		$this->assertSame( 'male', $old['gender'] );
+		$this->assertSame( '1', $feed->with_defaults( array( 'product_details' => '1' ) )['product_details'], 'A saved value stays' );
 
 		$saved = $feed->sanitize(
 			array(
-				'product_details'  => '99',
 				'variation_images' => 'bogus',
+				'gender'           => 'auto',
 			)
 		);
-		$this->assertSame( '30', $saved['product_details'] );
-		$this->assertSame( 'single_color', $saved['variation_images'] );
+		$this->assertSame( 'size_only', $saved['variation_images'] );
+		$this->assertSame( 'auto', $saved['gender'] );
+	}
+
+	/**
+	 * Settings saved by 0.7.11 give the file 0.7.11 gave, byte for byte.
+	 *
+	 * The expected file was written by the class of commit 32cb7c9 from the same units.
+	 *
+	 * @return void
+	 */
+	public function test_saved_feed_is_unchanged_after_an_update() {
+		$fixture = require __DIR__ . '/../fixtures/google-merchant-0.7.11.php';
+		$old     = str_replace( "\r\n", "\n", (string) file_get_contents( __DIR__ . '/../fixtures/google-merchant-0.7.11.xml' ) );
+		$feed    = new Google_Merchant_Feed();
+
+		update_option( Marketplace_Registry::option_name( 'google' ), $fixture['settings'] );
+		Marketplace_Registry::reset();
+
+		$settings = Marketplace_Registry::settings( 'google' );
+		$xml      = $feed->head( $settings );
+
+		foreach ( $fixture['units'] as $unit ) {
+			$unit = $feed->apply_exclusions( $unit, $settings )[0];
+			$xml .= $feed->process_unit( $unit, new Marketplace_Category_Tree(), $settings )['xml'];
+		}
+
+		$this->assertSame( $old, $xml . $feed->tail() );
 	}
 }
