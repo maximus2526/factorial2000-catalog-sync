@@ -59,9 +59,12 @@ Pro is a separate build of the same plugin that you install from your Freemius a
 
 * **Prom.ua feed.** Publishes your WooCommerce products to Prom.ua as a YML feed at a permanent link. Simple and variable products, brands, pictures, Prom categories and search keywords (`keywords` / `keywords_ua`) are supported, and catalogs of 10,000+ offers are built in the background. Rebuild on a schedule, from the command line (`wp f2000cs marketplace build prom`), or **right after every stock sync**, so Prom always gets current prices and stock
 * **ROZETKA feed.** A YML price list by ROZETKA rules: every product and variation is its own offer with a unique name, `stock_quantity` that agrees with `available`, `price_old` only for a real discount, https pictures in supported formats, a description cleaned to the tags ROZETKA allows, and EAN, weight and dimensions as parameters. Category numbers (`rz_id`) can be set by rules
-* **Google Merchant Center feed.** RSS 2.0 with variations grouped by `g:item_group_id`, apparel attributes, Google categories by rules and GTIN only when its checksum is valid
+* **Google Merchant Center feed.** RSS 2.0 with variations grouped by `g:item_group_id`, apparel attributes, Google categories by rules, and GTIN only when its checksum is valid. The settings page shows the name of every Google category number you enter and marks numbers that do not exist in Google's taxonomy. Optional: product characteristics (`g:product_detail`), sale dates, gender detected from the product name and category
+* **Feeds that finish on big catalogs.** A feed is built in the background in steps. If the server stops a build or memory runs low, it goes on from the last saved place without duplicate or lost products, and the marketplace keeps getting the previous complete file until the new one is ready
+* **Clean descriptions and one brand.** For the Prom.ua, ROZETKA and Google feeds you can list site-only blocks and links to remove from descriptions, and choose which brand to send when a product has several
 * **Prom categories picked by name.** The Prom category list is built in: search it when you map your store categories, set a default category, or choose a category for one product
-* **Recommended Prom characteristics.** For the selected Prom categories, a modal lists Prom's recommended characteristics and maps them to site attributes
+* **Recommended Prom characteristics.** For the selected Prom categories, a modal lists Prom's recommended characteristics and maps them to site attributes; characteristics can also be set for one product
+* **«Купити на Prom» button.** Links a product page on your site to the same product on Prom.ua; with a Prom API key the plugin fills in the Prom product ids
 * **Prices by ProSale category.** With your Prom API key the plugin reads the ProSale category of every product and can add that category's commission (or your own margin, markup or amount) to the Prom feed prices only; site prices do not change
 * **A report on what was left out and why** (no price, no picture, no category, duplicate variations), with example SKUs; protection against publishing a feed that suddenly shrank
 * **Several suppliers** with their own XML links, SKU prefixes and settings
@@ -117,6 +120,18 @@ To use Pro features (marketplace feeds, several suppliers, XML editor, image pro
 
 У Pro відкрийте «Синхронізація каталогу → Маркетплейси», виберіть пресет Prom.ua, зіставте категорії сайту з категоріями Prom і вставте посилання на фід у кабінеті Prom («Імпорт за посиланням»). Фід перезбирається за розкладом або після кожного оновлення наявності, тож Prom отримує актуальні ціни й залишки.
 
+= Як вивантажити товари з WooCommerce на ROZETKA? =
+
+У Pro відкрийте «Синхронізація каталогу → Маркетплейси» і виберіть ROZETKA. Плагін створить YML-прайс за правилами ROZETKA: кожен товар і кожен різновид окремою пропозицією з унікальною назвою, залишком, ціною, фото та характеристиками. Номери категорій (`rz_id`) можна задати правилами. Готове постійне посилання на прайс передайте ROZETKA; файл оновлюється за розкладом або після кожної синхронізації залишків.
+
+= Як створити фід Google Merchant Center для WooCommerce? =
+
+У Pro виберіть Google Merchant Center на сторінці «Маркетплейси», задайте правила «категорія магазину → категорія Google» і додайте посилання на фід у Merchant Center. Плагін показує назву кожної категорії Google за її номером і позначає номери, яких немає в таксономії. Різновиди одного товару об'єднуються через `g:item_group_id`.
+
+= Як врахувати комісію Prom (ProSale) у ціні товару? =
+
+У Pro додайте API-ключ Prom.ua: плагін прочитає категорію ProSale кожного товару і зможе додати до ціни комісію цієї категорії або вашу націнку. Змінюються лише ціни у фіді Prom, ціни на сайті лишаються як були.
+
 = Чи підходить плагін для дропшипінгу? =
 
 Так. Ви імпортуєте товари з фіду постачальника, задаєте націнку, а плагін за розкладом оновлює ціни й наявність і знімає з продажу те, чого в постачальника вже немає. У Pro ці самі товари можна автоматично вивантажувати на Prom.ua.
@@ -140,6 +155,14 @@ Open **Імпорт XML**, paste the feed link (or choose a file), analyze it, a
 = Can I export my WooCommerce products to Prom.ua? =
 
 Yes, in Pro. Open **Синхронізація каталогу → Маркетплейси**, set up the Prom.ua feed and give Prom the feed URL shown on the page (Prom → import from a link). The feed contains published products with a price, a picture and a category; out-of-stock products are listed with `available="false"`. It is built in the background and can be refreshed on a schedule and/or after every stock sync. The feed URL contains a secret token; anyone who knows it can read your product data, the same as Prom does.
+
+= How do I create a ROZETKA or Google Merchant Center feed from WooCommerce? =
+
+In Pro, open **Синхронізація каталогу → Маркетплейси**, choose ROZETKA or Google Merchant Center, set the category rules and give the marketplace the permanent feed link. ROZETKA gets a YML price list where every variation is its own offer. Google gets an RSS 2.0 feed with variations grouped by `g:item_group_id`, and the plugin checks your category numbers against Google's taxonomy. Both feeds can be rebuilt on a schedule or after every stock sync.
+
+= Can I add the Prom.ua commission to my prices? =
+
+Yes, in Pro. With a Prom.ua API key the plugin reads the ProSale category of each product and can add that category's commission, or your own margin, markup or amount, to the prices in the Prom feed. Prices on your site do not change.
 
 = Which marketplaces are supported? =
 
@@ -167,7 +190,7 @@ If a SKU prefix is configured, products with that prefix that are no longer in t
 
 = Does it work on shared hosting and with big catalogs? =
 
-Yes. Feeds are read with a streaming XML parser, so a large file does not have to fit in memory. The stock and price sync works in batches of 100 products and stops before the PHP time limit; the import runs in small portions, so one request never has to process the whole catalog. Scheduled runs use WP-Cron. For large catalogs, or if your site has little traffic, add a real server cron that calls `wp-cron.php` (the built-in documentation has a ready line) and use the background mode.
+Yes. Feeds are read with a streaming XML parser, so a large file does not have to fit in memory. The stock and price sync works in batches of 100 products and stops before the PHP time limit; the import runs in small portions, so one request never has to process the whole catalog. In Pro, a marketplace feed build that was interrupted goes on from the last saved place. Scheduled runs use WP-Cron. For large catalogs, or if your site has little traffic, add a real server cron that calls `wp-cron.php` (the built-in documentation has a ready line) and use the background mode.
 
 = Why is the first import with pictures slow? =
 
@@ -196,6 +219,10 @@ This plugin connects to external services. All of them are optional and are used
 **Supplier XML feeds (e.g. Prom.ua)**
 
 When you enter an XML feed URL in the settings, the plugin downloads that file during the initial import and during scheduled stock/price updates. Only a request to the URL you provide is made and no personal data is sent. The feed is provided by your supplier (for example Prom.ua); please refer to that provider's own terms and privacy policy.
+
+**Prom.ua API (Pro only)**
+
+If you enter a Prom.ua API key in the Pro build, the plugin requests your own product list from the Prom.ua API (https://my.prom.ua/api/v1) to read ProSale categories and Prom product ids. Your API key is sent with each request. Nothing is requested without a key. The plugin from WordPress.org does not contain this code. The service is provided by Prom.ua; see the terms and privacy policy on https://prom.ua.
 
 **Telegram Bot API**
 
