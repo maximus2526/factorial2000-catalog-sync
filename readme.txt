@@ -285,12 +285,14 @@ Pro features moved to a separate Pro build. If you use a Pro license, stock quan
 
 = 0.7.12 =
 Free:
+
 * Import: Russian parameter names («Размер», «Цвет») use the shop's existing attributes («Розмір», «Колір») instead of creating a second set.
 * Import: values such as `SoftShell|Поліестер` become separate attribute values; a variable product's name no longer ends with a stray comma.
 * Fixed: import could take a similar size for the same one (XL+ as XL).
 * With Factorial2000 Translator, imported Ukrainian and Russian texts are saved under their own languages.
 
 Pro:
+
 * Fixed: a marketplace feed build that ran out of memory or was stopped by the server stayed unfinished until the next schedule. It now goes on from the last saved place without duplicate or lost products, stops before the memory limit, and builds one feed per WP-Cron request. The page shows when the last build succeeded and warns about a stuck build or an old file.
 * New: Prom.ua API — the ProSale category of every product, prices by ProSale category («Динамічні ціни»), Prom product ids for the «Купити на Prom» button.
 * New: Prom characteristics per product, over the category mapping.
@@ -309,6 +311,7 @@ Pro:
 
 = 0.7.11 =
 Free:
+
 * Page cache: after a sync, LiteSpeed Cache and WP Rocket purge only the pages of products that changed (the whole site when too many changed); the shop and front page cache lifetime is shortened only when yours is longer.
 * Fixed: after «Запустити оновлення» the page showed no result — neither success, nor errors, nor the daily limit message.
 * The «Налаштування вигрузки» menu item opens a page that says what Pro adds, instead of being greyed out.
@@ -316,6 +319,7 @@ Free:
 * Admin styles: other admin screens load only a small stylesheet instead of the full plugin CSS.
 
 Pro:
+
 * New: ROZETKA feed on the Marketplaces page — a YML price list by ROZETKA rules: UAH with rate 1 (another currency needs its rate), one offer per product and variation with a unique name (optional «Артикул у назві»), one brand per offer, description cleaned to the tags ROZETKA allows, https pictures in supported formats, EAN, weight and dimensions as parameters.
 * New: «Відбір товарів у вигрузку» on every marketplace tab — rules «Не вивантажувати» / «Вивантажувати лише» by brand, category, SKU, name, attribute, tag, price, stock or ID.
 * New: per-product «Заголовок для Prom» (UA/RU) replaces the product name in the Prom feed.
@@ -324,16 +328,19 @@ Pro:
 
 = 0.7.10 =
 Free:
+
 * Fixed: in 0.7.9 the scheduled (WP-Cron) stock sync stopped with «Call to undefined function wp_tempnam()», so stock and prices were not updated on schedule. The «Run update» button was not affected.
 * A feed download shorter than its Content-Length (a cut transfer) counts as an unreachable feed — stock is kept and you get an alert — instead of a broken feed that sets every product of the supplier out of stock.
 * The run lock of a feed is owned by the run that took it: of two runs started at the same moment only one goes on, and a run that outlived the 2 h lock no longer removes a newer run's lock.
 
 Pro:
+
 * Fixed: the missing-offers import hit the same «wp_tempnam()» error when run from WP-Cron.
 * Prom feed: identical variations are left out also when the parent itself is not published (they still share one group on Prom, which rejects such groups).
 
 = 0.7.9 =
 Free:
+
 * New «Віднімати не більше N % ціни» field in «Коригування ціни» (shown for «Фіксована сума» + «Відняти»; default 5 %, 100 % = always subtract). When the amount is bigger than that share of the price, the supplier price stays as it is, so a flat «−3» no longer turns a 4 UAH item into 1 UAH.
 * The limit is decided once, on the selling price, and the same amount comes off the old price too, so a supplier's sale is never ended by the limit.
 * Stock sync reads `<quantity_in_stock>` / `<quantityInStock>` and writes quantities straight to the product meta and lookup table, without a full product save on every run.
@@ -344,6 +351,7 @@ Free:
 * Lookup min/max price follows `_price`, like WooCommerce.
 
 Pro:
+
 * Prom fake discount shows exactly the percentage you set: `<oldprice>` = price / (1 − %), e.g. 1000 at 20 % → 1250 (−20 %). Before, 20 % showed as −16.7 %.
 * With a fake discount, `<price>` is the current site price, an active sale included.
 * Prom feed: of identical variations only the duplicate is left out (the one in stock is kept), instead of the whole group.
@@ -351,15 +359,18 @@ Pro:
 
 = 0.7.8 =
 New:
+
 * Per-supplier option «Не завантажувати знижки постачальника (oldprice як звичайна ціна)»: the stock sync writes `<oldprice>` as the regular price and creates no sale, and the price adjustment is calculated from the old price. It also covers products added by the missing-offers import. A sale the shop owner scheduled with an end date ahead is never touched. Off by default.
 
 = 0.7.7 =
 Free:
+
 * With an active trial or license on the free build, the trial countdown, the admin notice and the Freemius Account page explain that Pro features need the Pro build and link to the download. The prompt disappears once the Pro build is installed.
 * Freemius Account page: readable status badges and aligned plan buttons.
 * Trial pricing buttons read «Перейти на Pro» instead of «Залишитись».
 
 Pro:
+
 * New stock sync option per supplier «Додавати нові товари й варіації з вигрузки»: in-stock feed offers missing on the site are created as new variations or products (private, for review), up to 50 groups per run.
 * Prom feed: official Prom values per category with an editor on attribute term screens, and a recommended Prom characteristics modal.
 * Prom feed: variation names no longer repeat the size, combined brands resolve to one vendor, and variation parameter sets stay aligned so Prom accepts them.
@@ -367,40 +378,49 @@ Pro:
 
 = 0.7.6 =
 New:
+
 * (Pro) Prom feed option «Фейкова знижка для Prom, %»: when «Не передавати знижки — лише основну ціну» is on, the current price becomes `<price>` and `<oldprice>` is raised by the given percentage, so Prom shows a discount. The option appears only with regular-price-only mode, is off at 0%, and is skipped for out-of-stock items.
 * (Pro) Fake discount spread: a comma-separated list such as `30, 40, 50` or `-30%, -40%, -50%` picks a stable percentage per product, so the discounts look varied without changing on every rebuild. A variable product's group uses one percentage for all its variations. A filled spread replaces the fixed percentage.
 
 = 0.7.5 =
 New:
+
 * (Pro) Prom feed option «Готово до відправки»: offers that are really in stock get `in_stock="true"`, which Prom shows as «Готово до відправки» and ranks higher in the catalog. Out-of-stock and backorder items are never marked ready. The option is off by default and lives on the Marketplaces page.
 
 = 0.7.4 =
 Fixed:
+
 * 0.7.3 stopped the stock sync with «Class F2000CS\WC_Product_Variable not found» as soon as a variation's price changed; the parent price resync now calls the WooCommerce class.
 
 = 0.7.3 =
 New:
+
 * (Pro) Google Merchant Center feed on the Marketplaces page (RSS 2.0 with `g:`): one item per product or variation linked by `g:item_group_id`, colour, size, gender and age group for apparel, Google categories by rules, GTIN only when the checksum is valid, otherwise MPN or `identifier_exists=no`.
 * (Pro) The Prom feed carries the product `<url>`, can send only the regular price (no `<oldprice>`), and the MPN can be the SKU or «supplier code, then SKU».
 * A stock run cut short by the time limit saves its position; the next run continues from there instead of starting over, so the tail of a big feed is updated too.
 
 Fixed:
+
 * A sale ends when the supplier drops `<oldprice>`, in the stock sync and in the fields update: the sale price and its dates are removed, the price becomes the regular one, the «on sale» flag in the product lookup table is cleared and variable parents get their price range and sale badge recalculated. Only a sale the shop owner scheduled with an end date ahead is kept.
 * `memory_limit = -1` (WP-CLI) is no longer read as 0 and capped to 256M; the stock sync raises the limit to 1024M (filter `f2000cs_memory_limit_mb`). A ~10k-offer feed needs about 340 MB and used to stop part way through.
 * Stock status writes to `wc_product_meta_lookup` are a single upsert: no more thousands of «Duplicate entry» database errors per run.
 
 = 0.7.2 =
 New:
+
 * (Pro) The Prom feed now includes search keywords for every offer: `<keywords>` (Russian) and `<keywords_ua>` (Ukrainian). They come from the Prom keywords field of the Factorial2000 Translator plugin, and from the product tags when that field is empty. Duplicates are removed and the list is cut to Prom's 255 characters on a whole keyword; a variation uses its parent product's keywords.
 
 = 0.7.1 =
 New:
+
 * (Pro) A Prom feed above 180 MB is split into several files of about equal size. The first keeps the existing link, the next ones get a «-2», «-3» suffix, and the Marketplaces page lists every link, to be added to Prom as separate import sources. The variations of one group always stay in one file, and files a smaller build no longer needs are removed. The limits can be changed with the `f2000cs_marketplace_max_file_bytes` and `f2000cs_marketplace_part_bytes` filters.
 
 Fixed:
+
 * Admin scripts and styles are versioned by the file's modification time, so browser, CDN and page caches no longer serve a stale copy after an update; the Prom category and brand pickers also wait for the Select2 library if a script optimizer loads it late (they stayed plain lists on such sites).
 
 Improved:
+
 * The built-in documentation describes the category and brand pickers and the split feed.
 * A clearer plugin description, Free vs Pro overview and FAQ in this readme, and a disclosure of the Freemius service.
 
@@ -408,6 +428,7 @@ Improved:
 **Important:** Pro features are now shipped only in the Pro version of the plugin. If you have a Pro license or an active trial and update from WordPress.org, you get the Free version and the Pro features stop working until you install the Pro version from your Freemius account. The plugin shows a notice with the link.
 
 New:
+
 * Price adjustment per supplier (markup / margin / fixed amount) is now free.
 * (Pro) Prom categories are picked by name: the Prom category list is built in, so the store-to-Prom table, the default category and the new «Prom.ua» box in the product editor search it and fill in the id. A category chosen on the product wins over the category rules (Prom ranks the offer's portal_category_id first); variations use their product's.
 * Import option «Імпортувати тільки товари в наявності» (import in-stock products only): out-of-stock offers are skipped, a variable product gets only its in-stock variations, and a group with nothing in stock is skipped.
@@ -417,6 +438,7 @@ New:
 * A notice with a link to the Freemius account when a Pro license or trial is active but the Free version is installed.
 
 Improved:
+
 * (Pro) Marketplaces settings are mostly one-click presets. Brand names and store-to-Prom category mapping use searchable tables instead of text fields.
 * Ukrainian translation of the Freemius screens (about 440 more strings).
 * The Import page no longer remembers the last XML URL: the URL field starts empty (the SKU prefix is still remembered).
@@ -430,6 +452,7 @@ Improved:
 * With the Factorial2000 Translator active and both Russian and Ukrainian enabled, the Prom feed sends the Russian text in <name>/<description> and the Ukrainian one in <name_ua>/<description_ua> (a missing Russian translation falls back to the site language); language tags never leak into the feed.
 
 Fixed:
+
 * After switching from Free to Pro the scheduled stock sync stopped until the next manual run. The schedule is now restored on activation and follows the real interval when a trial starts or ends.
 * A marketplace feed is no longer left frozen when Pro is not active: the published file is withdrawn once it is more than 3 days old. Deactivation stops marketplace schedules; uninstall removes marketplace settings, feed files and temporary import data.
 * `wp f2000cs marketplace build` now requires an active Pro license or trial.
@@ -447,9 +470,11 @@ Fixed:
 * A URL import could leave hundreds of leftover files in the system temp folder: the feed cache lived in a transient that the plugin's own cache cleanup dropped mid-import, so every batch request downloaded the feed into a new temp file. The cached download now uses a deterministic per-session file and is reused while it exists; uninstall removes these files too.
 
 Security:
+
 * Attribute names and server messages from a supplier feed are shown as plain text on the import analysis screen.
 
 For developers:
+
 * A free-vs-Pro build simulation now runs in CI so that Pro code can never leak into the Free build.
 * Import session keys are lowercase, consistent with how they are read.
 
