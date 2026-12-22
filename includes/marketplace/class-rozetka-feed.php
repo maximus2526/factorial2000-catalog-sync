@@ -187,6 +187,7 @@ class Rozetka_Feed extends Marketplace_Feed {
 				'max'         => 9999,
 				'default'     => '10',
 			),
+			'description_cleanup'    => self::description_cleanup_field( 'products' ),
 			'default_brand'          => array(
 				'group'       => 'brand',
 				'type'        => 'preset',
@@ -202,6 +203,7 @@ class Rozetka_Feed extends Marketplace_Feed {
 					'label' => __( 'Свій бренд…', 'factorial2000-catalog-sync' ),
 				),
 			),
+			'preferred_brands'       => self::preferred_brands_field( 'brand' ),
 			'rz_category_rules'      => array(
 				'group'       => 'categories',
 				'type'        => 'textarea',
@@ -585,7 +587,7 @@ class Rozetka_Feed extends Marketplace_Feed {
 
 		// Brand (required).
 		// One brand: «Без бренду, Acme» → «Acme», like the Prom feed.
-		$vendor = Prom_Feed::single_vendor( Prom_Feed::extract_vendor( $row, $parent_row ) );
+		$vendor = Prom_Feed::single_vendor( Prom_Feed::extract_vendor( $row, $parent_row ), (string) ( $settings['preferred_brands'] ?? '' ) );
 
 		if ( '' === $vendor ) {
 			$vendor = Marketplace_Text::clean( Marketplace_Form::resolve( (string) $settings['default_brand'] ) );
@@ -648,17 +650,10 @@ class Rozetka_Feed extends Marketplace_Feed {
 		$name_ua = self::truncate( $name_ua, self::MAX_NAME - mb_strlen( $suffix ) ) . $suffix;
 
 		// Description (required): HTML in CDATA, the name when the product has none.
-		$raw_description = Prom_Feed::pick_raw_description( $row, $parent_row );
+		list( $description, $description_ua ) = Prom_Feed::pick_descriptions( $row, $parent_row, $settings );
 
-		if ( '' !== $raw_description ) {
-			list( $description, $description_ua ) = Prom_Feed::split_languages( $raw_description );
-
-			$description    = self::allowed_html( Prom_Feed::normalize_description_html( $description ) );
-			$description_ua = self::allowed_html( Prom_Feed::normalize_description_html( $description_ua ) );
-		} else {
-			$description    = '';
-			$description_ua = '';
-		}
+		$description    = self::allowed_html( Prom_Feed::normalize_description_html( $description ) );
+		$description_ua = self::allowed_html( Prom_Feed::normalize_description_html( $description_ua ) );
 
 		$description    = Prom_Feed::html_text_meaningful( $description ) ? $description : '<p>' . Marketplace_Text::html_escape( $name ) . '</p>';
 		$description_ua = Prom_Feed::html_text_meaningful( $description_ua ) ? $description_ua : '<p>' . Marketplace_Text::html_escape( $name_ua ) . '</p>';
@@ -839,13 +834,13 @@ class Rozetka_Feed extends Marketplace_Feed {
 	 */
 	public static function allowed_html( string $html ): string {
 		// Content of these elements is not description text.
-		$html = (string) preg_replace( '#<(script|style|iframe|video|audio|object|embed|svg|noscript|form|template)\b[^>]*>.*?</\1\s*>#isu', '', $html );
+		$html = Marketplace_Text::replace( '#<(script|style|iframe|video|audio|object|embed|svg|noscript|form|template)\b[^>]*>.*?</\1\s*>#isu', '', $html );
 		$html = strip_tags( $html, '<strong><b><p><br><h1><h2><h3><h4><h5><h6><ul><ol><li><table><tbody><tr><td><th><div><span>' );
 
 		// No attributes: no colours (style), no classes, no event handlers.
-		$html = (string) preg_replace( '#<(/?)([a-z][a-z0-9]*)\b[^>]*?(/?)>#iu', '<$1$2$3>', $html );
+		$html = Marketplace_Text::replace( '#<(/?)([a-z][a-z0-9]*)\b[^>]*?(/?)>#iu', '<$1$2$3>', $html );
 
-		return trim( (string) preg_replace( '/\s+/u', ' ', $html ) );
+		return trim( Marketplace_Text::replace( '/\s+/u', ' ', $html ) );
 	}
 
 	/**
