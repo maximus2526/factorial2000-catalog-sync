@@ -39,11 +39,6 @@ class Google_Merchant_Feed extends Marketplace_Feed {
 	const MAX_PRODUCT_DETAILS   = 30;
 
 	/**
-	 * Brand values Google rejects as placeholders.
-	 */
-	const PLACEHOLDER_BRANDS = array( 'n/a', 'na', 'generic', 'no brand', 'nobrand', 'none', 'unknown', '-', 'без бренду', 'без бренда', 'невідомий виробник', 'невідомий', 'неизвестный производитель', 'неизвестный' );
-
-	/**
 	 * Attribute names (normalized: no spaces) that carry the brand, not a product detail.
 	 */
 	const BRAND_KEYS = array( 'виробник', 'бренд', 'производитель', 'brand', 'торговамарка', 'торговаямарка' );
@@ -238,13 +233,7 @@ class Google_Merchant_Feed extends Marketplace_Feed {
 				'description' => __( 'За замовчуванням вони потрапляють у фід зі статусом out_of_stock, і Google показує їх як «немає в наявності» без переоцінювання.', 'factorial2000-catalog-sync' ),
 				'default'     => '0',
 			),
-			'description_cleanup'   => array(
-				'group'       => 'content',
-				'type'        => 'textarea',
-				'label'       => __( 'Прибрати з описів', 'factorial2000-catalog-sync' ),
-				'description' => __( 'Блоки, які мають сенс лише на сайті (гайди, посилання на FAQ). По одному правилу в рядку: «.назва-класу» — елемент з цим CSS-класом; «/шлях/» — абзац з посиланням на адресу, що містить цей шлях; будь-який інший текст — абзац, у якому він є.', 'factorial2000-catalog-sync' ),
-				'default'     => '',
-			),
+			'description_cleanup'   => self::description_cleanup_field( 'content' ),
 			'variation_images'      => array(
 				'group'       => 'content',
 				'type'        => 'preset',
@@ -280,13 +269,7 @@ class Google_Merchant_Feed extends Marketplace_Feed {
 					'label' => __( 'Свій бренд…', 'factorial2000-catalog-sync' ),
 				),
 			),
-			'preferred_brands'      => array(
-				'group'       => 'brand',
-				'type'        => 'text',
-				'label'       => __( 'Пріоритетні бренди', 'factorial2000-catalog-sync' ),
-				'description' => __( 'Google приймає один бренд на товар. Якщо в товара їх кілька («Бренд А, Бренд Б»), береться перший із цього списку, а якщо жодного немає в списку — перший у товара. Через кому, без урахування регістру.', 'factorial2000-catalog-sync' ),
-				'default'     => '',
-			),
+			'preferred_brands'      => self::preferred_brands_field( 'brand' ),
 			'gender'                => array(
 				'group'       => 'apparel',
 				'type'        => 'preset',
@@ -909,8 +892,9 @@ class Google_Merchant_Feed extends Marketplace_Feed {
 		$title = self::truncate( $title, self::MAX_TITLE );
 
 		// Description: plain text, never empty.
-		$cleanup     = Marketplace_Description_Cleanup::parse_rules( (string) $settings['description_cleanup'] );
-		$description = self::description_text( $row, $parent_row, $cleanup, $lang );
+		list( $main, $ukrainian ) = Prom_Feed::pick_descriptions( $row, $parent_row, $settings );
+
+		$description = self::plain_text( 'ru' === $lang ? $main : $ukrainian );
 		$description = self::truncate( '' !== $description ? $description : $title, self::MAX_DESCRIPTION );
 
 		// Categories.
@@ -1043,37 +1027,6 @@ class Google_Merchant_Feed extends Marketplace_Feed {
 		}
 
 		return array( $xml . "      </item>\n", '' );
-	}
-
-	/**
-	 * Plain-text description: the first of own, own short, parent's, parent's short.
-	 *
-	 * One the cleanup rules leave empty gives way to the next.
-	 *
-	 * @param array<string,string>                        $row        Row.
-	 * @param array<string,string>|null                   $parent_row Parent row.
-	 * @param array<int, array{type:string,value:string}> $cleanup    Cleanup rules.
-	 * @param string                                      $lang       Feed language.
-	 * @return string
-	 */
-	private static function description_text( array $row, $parent_row, array $cleanup, string $lang ): string {
-		foreach ( array_filter( array( $row, $parent_row ) ) as $source ) {
-			foreach ( array( 'Description', 'Short description' ) as $column ) {
-				$raw = Prom_Feed::pick_raw_description( array( 'Description' => $source[ $column ] ?? '' ), null );
-
-				if ( '' === $raw ) {
-					continue;
-				}
-
-				$text = self::plain_text( Marketplace_Description_Cleanup::apply( self::pick_language( $raw, $lang ), $cleanup ) );
-
-				if ( '' !== $text || ! $cleanup ) {
-					return $text;
-				}
-			}
-		}
-
-		return '';
 	}
 
 	/**
@@ -1270,7 +1223,7 @@ class Google_Merchant_Feed extends Marketplace_Feed {
 	 * @return string
 	 */
 	private static function brand( array $row, $parent_row, array $settings ): string {
-		$own = self::single_brand( self::own_brand( $row, $parent_row ), (string) ( $settings['preferred_brands'] ?? '' ) );
+		$own = self::single_brand( self::pick_language( self::own_brand( $row, $parent_row ), self::feed_language( $settings ) ), (string) ( $settings['preferred_brands'] ?? '' ) );
 
 		foreach ( array( $own, Marketplace_Text::clean( Marketplace_Form::resolve( $settings['default_brand'] ?? '' ) ) ) as $brand ) {
 			$brand = Marketplace_Text::clean( $brand );
@@ -1317,27 +1270,7 @@ class Google_Merchant_Feed extends Marketplace_Feed {
 	 * @return string
 	 */
 	public static function single_brand( string $value, string $preferred ): string {
-		$brands = array();
-
-		foreach ( Marketplace_Text::split_escaped( $value ) as $part ) {
-			if ( ! in_array( Marketplace_Text::lower( $part ), self::PLACEHOLDER_BRANDS, true ) ) {
-				$brands[] = $part;
-			}
-		}
-
-		if ( ! $brands ) {
-			return '';
-		}
-
-		foreach ( Marketplace_Text::split_escaped( $preferred ) as $wanted ) {
-			foreach ( $brands as $brand ) {
-				if ( Marketplace_Text::lower( $brand ) === Marketplace_Text::lower( $wanted ) ) {
-					return $brand;
-				}
-			}
-		}
-
-		return $brands[0];
+		return self::pick_brand( self::split_brands( $value ), self::split_brands( $preferred ) );
 	}
 
 	/**

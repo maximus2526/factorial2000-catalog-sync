@@ -254,6 +254,14 @@ Pro features moved to a separate Pro build. If you use a Pro license, stock quan
 
 = 0.7.12 =
 Pro:
+* Fixed: a marketplace feed build that ran out of memory or was stopped by the server stayed unfinished until the next schedule. It now goes on from the last saved place without duplicate or lost products, stops before the memory limit, and builds one feed per WP-Cron request. The page shows when the last build succeeded and warns about a stuck build or an old file.
+* New: Prom.ua API — the ProSale category of every product, prices by ProSale category («Динамічні ціни»), Prom product ids for the «Купити на Prom» button.
+* New: Prom characteristics per product, over the category mapping.
+* New: «Прибрати з описів» and «Пріоритетні бренди» for the Prom, ROZETKA and Google feeds.
+* New: the Google feed settings show the name of every Google category you typed; a number that does not exist is marked and not sent.
+* Fixed: updating only the quantity («Оновити окремі поля») left the old stock status.
+* Fixed: product filter rules — several names through a comma, sizes such as 46,5, categories with a comma in the name.
+* Fixed: import could take a similar size for the same one (XL+ as XL).
 * New in the Google Merchant feed: product characteristics (`g:product_detail`), dates of a scheduled sale, more variation pictures from the product gallery when variations differ by size only, and removing site-only text from descriptions. On by default for new feeds only (description clean-up is off until you fill it in); a feed with saved settings stays as it was until you change them.
 * New: the Google feed can detect the gender from the product name and category — «Визначати автоматично» in the «Стать» setting. A gender you have chosen stays.
 * Changed: the Google feed sends one brand per product instead of a list, drops placeholders such as «Без бренду», and also reads the brand from the attributes «Торгова марка», «Производитель» and «Brand». This applies to existing feeds too.

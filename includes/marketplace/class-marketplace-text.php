@@ -197,6 +197,23 @@ class Marketplace_Text {
 	}
 
 	/**
+	 * Replace by a pattern, keeping the text when the pattern fails.
+	 *
+	 * On a very long text preg_replace() can hit its limits and return null, which would
+	 * leave an empty string.
+	 *
+	 * @param string $pattern     Pattern.
+	 * @param string $replacement Replacement.
+	 * @param string $text        Text.
+	 * @return string
+	 */
+	public static function replace( string $pattern, string $replacement, string $text ): string {
+		$out = preg_replace( $pattern, $replacement, $text );
+
+		return is_string( $out ) ? $out : $text;
+	}
+
+	/**
 	 * Remove tags (Python re.sub(r"<[^>]+>", " ")).
 	 *
 	 * @param string $value HTML.

@@ -214,6 +214,7 @@ class Prom_Feed extends Marketplace_Feed {
 					'label' => __( 'Свій текст…', 'factorial2000-catalog-sync' ),
 				),
 			),
+			'description_cleanup'          => self::description_cleanup_field( 'products' ),
 			'default_vendor'               => array(
 				'group'       => 'brand',
 				'type'        => 'preset',
@@ -248,6 +249,7 @@ class Prom_Feed extends Marketplace_Feed {
 				'left_suggest' => 'brands',
 				'default'      => '',
 			),
+			'preferred_brands'             => self::preferred_brands_field( 'brand' ),
 			'default_portal_category_id'   => array(
 				'group'       => 'categories',
 				'type'        => 'prom_category',
@@ -561,11 +563,13 @@ class Prom_Feed extends Marketplace_Feed {
 
 		// Block editor comments and registered shortcodes mean nothing to the marketplace
 		// (other bracketed text such as "[XL]" is product text and stays).
-		$raw = strip_shortcodes( (string) preg_replace( '/<!--.*?-->/su', '', $raw ) );
+		$raw = strip_shortcodes( Marketplace_Text::replace( '/<!--.*?-->/su', '', $raw ) );
 
 		if ( function_exists( 'apply_filters' ) ) {
 			/**
 			 * Filter raw description HTML before links are unwrapped and whitespace is normalized.
+			 *
+			 * Runs after the «Прибрати з описів» setting of the feed (see pick_descriptions()).
 			 *
 			 * @param string $raw Description HTML.
 			 */
@@ -574,8 +578,8 @@ class Prom_Feed extends Marketplace_Feed {
 
 		// Prom.ua rules forbid external store links in descriptions, and relative
 		// hrefs become broken 404s on the marketplace: unwrap <a> tags keeping anchor text.
-		$raw = (string) preg_replace( '/<a\b[^>]*>(.*?)<\/a>/isu', '$1', $raw );
-		$raw = (string) preg_replace( '/<\/?a\b[^>]*>/iu', '', $raw );
+		$raw = Marketplace_Text::replace( '/<a\b[^>]*>(.*?)<\/a>/isu', '$1', $raw );
+		$raw = Marketplace_Text::replace( '/<\/?a\b[^>]*>/iu', '', $raw );
 
 		// A classic description is plain text with line breaks: keep them as paragraphs.
 		if ( ! preg_match( '/<(?:p|br|div|ul|ol|li|h[1-6]|table)\b/i', $raw ) ) {
@@ -584,8 +588,8 @@ class Prom_Feed extends Marketplace_Feed {
 
 		$text = str_replace( array( "\r\n", "\r", "\n" ), ' ', $raw );
 		$text = str_replace( array( '\\n', '\\r' ), ' ', $text );
-		$text = (string) preg_replace( '/>\s+</u', '><', $text );
-		$text = (string) preg_replace( '/\s+/u', ' ', $text );
+		$text = Marketplace_Text::replace( '/>\s+</u', '><', $text );
+		$text = Marketplace_Text::replace( '/\s+/u', ' ', $text );
 
 		return Marketplace_Text::clean( $text );
 	}
@@ -616,10 +620,14 @@ class Prom_Feed extends Marketplace_Feed {
 	 * @return string
 	 */
 	public static function pick_description_html( array $row, $parent_data, $product_name, array $settings ): string {
-		$raw = self::pick_raw_description( $row, $parent_data );
+		$rules = Marketplace_Description_Cleanup::parse_rules( (string) ( $settings['description_cleanup'] ?? '' ) );
 
-		if ( '' !== $raw ) {
-			return self::normalize_description_html( $raw );
+		foreach ( self::raw_descriptions( $row, $parent_data ) as $raw ) {
+			$raw = Marketplace_Description_Cleanup::apply( $raw, $rules );
+
+			if ( ! $rules || self::html_text_meaningful( $raw ) ) {
+				return self::description_or_fallback( $raw, (string) $product_name, $settings );
+			}
 		}
 
 		return self::fallback_description_html( $product_name, $settings );
@@ -635,6 +643,64 @@ class Prom_Feed extends Marketplace_Feed {
 	 * @return string
 	 */
 	public static function pick_raw_description( array $row, $parent_data ): string {
+		foreach ( self::raw_descriptions( $row, $parent_data ) as $raw ) {
+			return $raw;
+		}
+
+		return '';
+	}
+
+	/**
+	 * Description of each language, as stored but without what the «description_cleanup»
+	 * setting cuts out.
+	 *
+	 * The rules run on one language at a time and before anything touches the markup: they
+	 * need the classes and links that the feeds drop later. When nothing is left of a
+	 * description, the language takes the next one: own short, parent's, parent's short.
+	 *
+	 * @param array<string,string>      $row         Row.
+	 * @param array<string,string>|null $parent_data Parent row.
+	 * @param array<string,mixed>       $settings    Feed settings.
+	 * @return array{0:string,1:string} Main and Ukrainian variants; '' when there is none.
+	 */
+	public static function pick_descriptions( array $row, $parent_data, array $settings ): array {
+		$rules = Marketplace_Description_Cleanup::parse_rules( (string) ( $settings['description_cleanup'] ?? '' ) );
+
+		if ( ! $rules ) {
+			return self::split_languages( self::pick_raw_description( $row, $parent_data ) );
+		}
+
+		$out = array( '', '' );
+
+		foreach ( self::raw_descriptions( $row, $parent_data ) as $raw ) {
+			foreach ( self::split_languages( $raw ) as $i => $text ) {
+				if ( '' !== $out[ $i ] ) {
+					continue;
+				}
+
+				$text = Marketplace_Description_Cleanup::apply( $text, $rules );
+
+				if ( self::html_text_meaningful( $text ) ) {
+					$out[ $i ] = $text;
+				}
+			}
+
+			if ( '' !== $out[0] && '' !== $out[1] ) {
+				break;
+			}
+		}
+
+		return $out;
+	}
+
+	/**
+	 * Descriptions with visible text, in the order they are used.
+	 *
+	 * @param array<string,string>      $row         Row.
+	 * @param array<string,string>|null $parent_data Parent row.
+	 * @return \Generator<int,string>
+	 */
+	private static function raw_descriptions( array $row, $parent_data ): \Generator {
 		$chain = array(
 			array( 'Description', $row ),
 			array( 'Short description', $row ),
@@ -649,11 +715,28 @@ class Prom_Feed extends Marketplace_Feed {
 			$raw = Marketplace_Text::clean( $item[1][ $item[0] ] ?? '' );
 
 			if ( self::html_text_meaningful( $raw ) ) {
-				return $raw;
+				yield $raw;
 			}
 		}
+	}
 
-		return '';
+	/**
+	 * Normalized description, or the fallback line when nothing to show is left of it
+	 * (the settings, a filter or shortcodes may take all the text away).
+	 *
+	 * @param string              $raw          Description of one language.
+	 * @param string              $product_name Product name.
+	 * @param array<string,mixed> $settings     Settings.
+	 * @return string
+	 */
+	private static function description_or_fallback( string $raw, string $product_name, array $settings ): string {
+		$html = self::normalize_description_html( $raw );
+
+		if ( self::html_text_meaningful( $html ) || false !== stripos( $html, '<img' ) ) {
+			return $html;
+		}
+
+		return self::fallback_description_html( $product_name, $settings );
 	}
 
 	/**
@@ -763,51 +846,26 @@ class Prom_Feed extends Marketplace_Feed {
 	 *
 	 * Prom rejects unknown combined values like "Brand A, Brand B", so a
 	 * product needs one brand: placeholders ("Без бренду") are dropped, then
-	 * any preferred brands from the `f2000cs_prom_preferred_vendors` filter
-	 * take priority, otherwise the first remaining brand is returned.
+	 * any preferred brands (the `f2000cs_prom_preferred_vendors` filter, then the
+	 * setting) take priority, otherwise the first remaining brand is returned.
 	 *
-	 * @param string $vendor Raw vendor string.
+	 * @param string $vendor    Raw vendor string.
+	 * @param string $preferred Preferred brands of the feed settings, comma-separated.
 	 * @return string
 	 */
-	public static function single_vendor( $vendor ): string {
-		$parts = array_filter( array_map( 'trim', preg_split( '/\s*,\s*/u', (string) $vendor ) ) );
+	public static function single_vendor( $vendor, string $preferred = '' ): string {
+		// The Ukrainian name of a multilingual brand, before the list is split.
+		$parts = self::split_brands( self::split_languages( $vendor )[1] );
 
 		if ( count( $parts ) <= 1 ) {
-			return Marketplace_Text::clean( (string) $vendor );
+			return $parts[0] ?? '';
 		}
 
-		$drop   = array( 'без бренду', 'без бренда', 'невідомий виробник', 'невідомий', 'неизвестный производитель', 'неизвестный' );
-		$brands = array();
-
-		foreach ( $parts as $part ) {
-			if ( ! in_array( Marketplace_Text::lower( $part ), $drop, true ) ) {
-				$brands[] = $part;
-			}
-		}
-
-		if ( array() === $brands ) {
-			return '';
-		}
-
-		$preferred_list = function_exists( 'apply_filters' )
-			? (array) apply_filters( 'f2000cs_prom_preferred_vendors', array() )
+		$filtered = function_exists( 'apply_filters' )
+			? array_values( (array) apply_filters( 'f2000cs_prom_preferred_vendors', array() ) )
 			: array();
 
-		foreach ( $preferred_list as $preferred ) {
-			$preferred_lower = Marketplace_Text::lower( (string) $preferred );
-
-			if ( '' === $preferred_lower ) {
-				continue;
-			}
-
-			foreach ( $brands as $brand ) {
-				if ( Marketplace_Text::lower( $brand ) === $preferred_lower ) {
-					return $brand;
-				}
-			}
-		}
-
-		return $brands[0];
+		return self::pick_brand( $parts, array_merge( $filtered, self::split_brands( $preferred ) ) );
 	}
 
 	/**
@@ -818,7 +876,7 @@ class Prom_Feed extends Marketplace_Feed {
 	 * @return string
 	 */
 	public static function apply_vendor_for_prom( $extracted, array $settings ): string {
-		$v       = self::single_vendor( $extracted );
+		$v       = self::single_vendor( $extracted, (string) ( $settings['preferred_brands'] ?? '' ) );
 		$aliases = self::parse_pairs( (string) ( $settings['vendor_aliases'] ?? '' ) );
 		$default = Marketplace_Text::clean( $settings['default_vendor'] ?? '' );
 
@@ -996,17 +1054,10 @@ class Prom_Feed extends Marketplace_Feed {
 			return array( null, 1 );
 		}
 
-		$raw_description = self::pick_raw_description( $row, $parent_row );
+		list( $description, $description_ua ) = self::pick_descriptions( $row, $parent_row, $settings );
 
-		if ( '' !== $raw_description ) {
-			list( $description, $description_ua ) = self::split_languages( $raw_description );
-
-			$description    = self::normalize_description_html( $description );
-			$description_ua = self::normalize_description_html( $description_ua );
-		} else {
-			$description    = self::fallback_description_html( $name, $settings );
-			$description_ua = self::fallback_description_html( $name_ua, $settings );
-		}
+		$description    = self::description_or_fallback( $description, $name, $settings );
+		$description_ua = self::description_or_fallback( $description_ua, $name_ua, $settings );
 
 		if ( null !== $price_override ) {
 			list( $price, $old_price ) = $price_override;

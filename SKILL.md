@@ -1,7 +1,7 @@
 # Factorial2000 Catalog Sync — Агентський скіл
 
 > Остання актуальна версія: **0.7.10** (оновлено 02.12.2026)
-> Тестове покриття: **710 тестів / 16 319 асертів** + `bin/simulate-free-build.php` (free/pro smoke, 64/64), PHPCS чистий у всіх файлах.
+> Тестове покриття: **844 тести / 17 270 асертів** + `bin/simulate-free-build.php` (free/pro smoke, 64/64), PHPCS чистий у всіх файлах.
 
 Цей документ — **обов'язковий до прочитання** перед будь-якими змінами в репозиторії.
 Порушення конвенцій, описаних тут, зламають тести, білд і сумісність з wp.org.
@@ -54,7 +54,7 @@ factorial2000-catalog-sync/
 │   │   ├── class-rozetka-feed.php   — ROZETKA YML (валюта+курс, унікальні назви, дозволений HTML, EAN/вага/габарити)
 │   │   ├── class-google-merchant-feed.php — Google Merchant Center RSS 2.0
 │   │   ├── class-google-taxonomy.php — довідник категорій Google (`data/google-taxonomy.tsv`, оновлює `bin/update-google-taxonomy.py`): назва за номером, відсутні номери не йдуть у фід
-│   │   ├── class-marketplace-description-cleanup.php — правила «прибрати з описів» (.клас, /шлях/, текст)
+│   │   ├── class-marketplace-description-cleanup.php — правила «прибрати з описів» (текст, .клас, /шлях/) для всіх фідів
 │   │   └── class-marketplace-{feed,registry,job,storage,wc-source,fields,form,cli,text,category-tree}.php
 │   └── parsers/
 │       ├── class-xml-parser.php     — XML_Parser: повний імпорт (прості + варіативні продукти)
