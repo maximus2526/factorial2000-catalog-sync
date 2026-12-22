@@ -223,12 +223,17 @@ class Prom_Category_Sync {
 			return;
 		}
 
-		self::run(
+		$report = self::run(
 			array(
 				'budget' => self::time_budget(),
 				'resume' => true,
 			)
 		);
+
+		// Another step still holds the lock: this event is spent, so look again later.
+		if ( 'locked' === $report['status'] && ! wp_next_scheduled( self::CONT_HOOK ) ) {
+			wp_schedule_single_event( time() + Prom_Api::LOCK_TTL, self::CONT_HOOK );
+		}
 	}
 
 	/**
@@ -240,9 +245,9 @@ class Prom_Category_Sync {
 		/**
 		 * Filters the time budget (seconds) of one WP-Cron step of the Prom category sync.
 		 *
-		 * @param float $seconds Default 120.
+		 * @param float $seconds Default 40.
 		 */
-		return (float) apply_filters( 'f2000cs_prom_cat_sync_time_budget', 120 );
+		return (float) apply_filters( 'f2000cs_prom_cat_sync_time_budget', 40 );
 	}
 
 	/**
@@ -277,7 +282,7 @@ class Prom_Category_Sync {
 				$report['message'] = 'Another sync is running.';
 				return $report;
 			}
-			set_transient( self::LOCK, 1, 10 * MINUTE_IN_SECONDS );
+			set_transient( self::LOCK, 1, Prom_Api::LOCK_TTL );
 
 			$state = get_option( self::STATE_OPTION, array() );
 
@@ -285,6 +290,13 @@ class Prom_Category_Sync {
 				$report = array_merge( $report, $state );
 			}
 			delete_option( self::STATE_OPTION );
+		}
+
+		$resumable = ! $dry_run && $budget > 0;
+
+		if ( $resumable ) {
+			Prom_Api::extend_time_limit( $budget );
+			self::checkpoint( $report );
 		}
 
 		$touched = array();
@@ -315,6 +327,12 @@ class Prom_Category_Sync {
 				return self::hand_over( $report );
 			}
 
+			if ( $resumable ) {
+				self::checkpoint( $report );
+			} elseif ( ! $dry_run ) {
+				set_transient( self::LOCK, 1, Prom_Api::LOCK_TTL );
+			}
+
 			self::pause( $pause_ms );
 		}
 
@@ -322,6 +340,30 @@ class Prom_Category_Sync {
 		$report['status'] = 'done';
 
 		return self::finish( $report );
+	}
+
+	/**
+	 * Save the position after a page, so a step the server kills goes on from here.
+	 *
+	 * The continuation is scheduled in advance, for after the lock of a dead step has
+	 * expired; a step that ends normally replaces or clears it.
+	 *
+	 * @param array $report Report so far.
+	 * @return void
+	 */
+	private static function checkpoint( array $report ): void {
+		$state           = $report;
+		$state['status'] = 'continued';
+		++$state['steps'];
+
+		$state['changes'] = array_slice( $state['changes'], 0, self::SAVED_CHANGES );
+
+		update_option( self::STATE_OPTION, $state, false );
+		set_transient( self::LOCK, 1, Prom_Api::LOCK_TTL );
+
+		if ( ! wp_next_scheduled( self::CONT_HOOK ) ) {
+			wp_schedule_single_event( time() + Prom_Api::LOCK_TTL + MINUTE_IN_SECONDS, self::CONT_HOOK );
+		}
 	}
 
 	/**
@@ -370,9 +412,9 @@ class Prom_Category_Sync {
 		++$state['steps'];
 		update_option( self::STATE_OPTION, $state, false );
 
-		if ( ! wp_next_scheduled( self::CONT_HOOK ) ) {
-			wp_schedule_single_event( time() + 30, self::CONT_HOOK );
-		}
+		// Sooner than the safety continuation of checkpoint().
+		wp_clear_scheduled_hook( self::CONT_HOOK );
+		wp_schedule_single_event( time() + 30, self::CONT_HOOK );
 
 		delete_transient( self::LOCK );
 
@@ -469,21 +511,24 @@ class Prom_Category_Sync {
 	/**
 	 * Woo post for a Prom product: external_id = Woo id, then the exact SKU.
 	 *
+	 * external_id may come from another system that filled the Prom shop before, and then
+	 * equal the id of an unrelated post. So when both sides have an article and they
+	 * differ, the external_id is not trusted.
+	 *
 	 * @param array $item Prom product.
 	 * @return array{0:int,1:string} Post id (0 = none) and how it matched.
 	 */
 	public static function match( array $item ): array {
 		$external = trim( (string) ( $item['external_id'] ?? '' ) );
+		$sku      = trim( (string) ( $item['sku'] ?? '' ) );
 
 		if ( '' !== $external && ctype_digit( $external ) ) {
 			$id = (int) $external;
 
-			if ( $id > 0 && in_array( get_post_type( $id ), array( 'product', 'product_variation' ), true ) ) {
+			if ( $id > 0 && in_array( get_post_type( $id ), array( 'product', 'product_variation' ), true ) && self::sku_fits( $id, $sku ) ) {
 				return array( $id, 'external' );
 			}
 		}
-
-		$sku = trim( (string) ( $item['sku'] ?? '' ) );
 
 		if ( '' !== $sku && function_exists( 'wc_get_product_id_by_sku' ) ) {
 			$id = (int) wc_get_product_id_by_sku( $sku );
@@ -494,6 +539,78 @@ class Prom_Category_Sync {
 		}
 
 		return array( 0, '' );
+	}
+
+	/**
+	 * Whether a Prom article can belong to a Woo post.
+	 *
+	 * The feed sends the post's own SKU; the main offer of a variable product carries the
+	 * SKU of one of its variations, and a variation without a SKU its parent's.
+	 *
+	 * @param int    $post_id Product or variation id.
+	 * @param string $sku     Article on Prom.
+	 * @return bool True also when there is nothing to compare.
+	 */
+	private static function sku_fits( int $post_id, string $sku ): bool {
+		if ( '' === $sku ) {
+			return true;
+		}
+
+		$same = static function ( string $own ) use ( $sku ): bool {
+			return in_array( Marketplace_Text::lower( $sku ), array( Marketplace_Text::lower( $own ), Marketplace_Text::lower( Prom_Feed::prom_article( $own ) ) ), true );
+		};
+
+		$own = trim( (string) get_post_meta( $post_id, '_sku', true ) );
+
+		if ( '' !== $own && $same( $own ) ) {
+			return true;
+		}
+
+		if ( 'product_variation' === get_post_type( $post_id ) ) {
+			if ( '' !== $own ) {
+				return false;
+			}
+
+			$parent_sku = trim( (string) get_post_meta( (int) wp_get_post_parent_id( $post_id ), '_sku', true ) );
+
+			return '' === $parent_sku || $same( $parent_sku );
+		}
+
+		$variation_skus = self::variation_skus( $post_id );
+
+		if ( '' === $own && ! $variation_skus ) {
+			return true;
+		}
+
+		foreach ( $variation_skus as $variation_sku ) {
+			if ( $same( $variation_sku ) ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/**
+	 * SKUs of a product's variations.
+	 *
+	 * @param int $post_id Product id.
+	 * @return array<int,string>
+	 */
+	private static function variation_skus( int $post_id ): array {
+		$product = function_exists( 'wc_get_product' ) ? wc_get_product( $post_id ) : null;
+
+		if ( ! is_object( $product ) || ! method_exists( $product, 'get_children' ) || ! method_exists( $product, 'is_type' ) || ! $product->is_type( 'variable' ) ) {
+			return array();
+		}
+
+		$skus = array();
+
+		foreach ( (array) $product->get_children() as $child_id ) {
+			$skus[] = trim( (string) get_post_meta( (int) $child_id, '_sku', true ) );
+		}
+
+		return array_values( array_filter( $skus, 'strlen' ) );
 	}
 
 	/**
@@ -555,6 +672,7 @@ class Prom_Category_Sync {
 
 		delete_transient( self::LOCK );
 		delete_option( self::STATE_OPTION );
+		wp_clear_scheduled_hook( self::CONT_HOOK );
 
 		$saved            = $report;
 		$saved['changes'] = array_slice( $report['changes'], 0, self::SAVED_CHANGES );
@@ -801,7 +919,7 @@ class Prom_Category_Sync {
 
 		if ( $run_now ) {
 			// One step in this request; the rest continues in WP-Cron (see cron_continue()).
-			$result = self::run( array( 'budget' => min( 60.0, self::time_budget() ) ) );
+			$result = self::run( array( 'budget' => min( 20.0, self::time_budget() ) ) );
 			$notice = 'continued' === $result['status'] ? 'continued' : 'ran';
 		}
 

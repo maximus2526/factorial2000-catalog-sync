@@ -46,6 +46,11 @@ if ( defined( 'WP_CLI' ) && WP_CLI && class_exists( '\WP_CLI' ) ) {
 
 			$result = Marketplace_Job::run( $id, 3600, null, true );
 
+			if ( 'running' === $result['status'] ) {
+				\WP_CLI::warning( sprintf( 'Stopped at %d offers to free memory or time; WP-Cron goes on from here in a few minutes.', $result['exported'] ) );
+				return;
+			}
+
 			if ( 'done' !== $result['status'] ) {
 				\WP_CLI::error( (string) ( $result['message'] ?? 'Build failed.' ) );
 			}

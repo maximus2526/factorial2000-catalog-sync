@@ -486,4 +486,95 @@ final class F2000CS_Unit_PromCategorySyncTest extends F2000CS_Unit_TestCase {
 		$this->assertStringNotContainsString( 'f2000cs_prom_api_token', $html );
 		$this->assertStringContainsString( 'id="prosale"', $html );
 	}
+
+	/**
+	 * An external_id left by another system must not tie Prom to an unrelated product.
+	 *
+	 * @return void
+	 */
+	public function test_external_id_needs_a_fitting_sku() {
+		F2000CS_Test_State::$post_types[1234] = 'product';
+		F2000CS_Test_State::$post_types[50]   = 'product_variation';
+		F2000CS_Test_State::$post_parents[50] = 40;
+		update_post_meta( 1234, '_sku', 'XYZ' );
+		update_post_meta( 40, '_sku', 'PARENT' );
+
+		$this->assertSame( array( 0, '' ), Prom_Category_Sync::match( $this->item( 1, '1234', 'ABC' ) ) );
+
+		F2000CS_Test_State::$skus['ABC'] = 22;
+		$this->assertSame( array( 22, 'sku' ), Prom_Category_Sync::match( $this->item( 1, '1234', 'ABC' ) ) );
+		$this->assertSame( array( 1234, 'external' ), Prom_Category_Sync::match( $this->item( 1, '1234', 'xyz' ) ) );
+		$this->assertSame( array( 1234, 'external' ), Prom_Category_Sync::match( $this->item( 1, '1234', '' ) ), 'Nothing to compare' );
+		$this->assertSame( array( 50, 'external' ), Prom_Category_Sync::match( $this->item( 1, '50', 'PARENT' ) ), 'A variation sent with its parent SKU' );
+
+		update_post_meta( 1234, '_sku', 'Ø-LONG-ARTICLE-1234567890-ABCDEF' );
+		$article = \F2000CS\Prom_Feed::prom_article( 'Ø-LONG-ARTICLE-1234567890-ABCDEF' );
+		$this->assertSame( array( 1234, 'external' ), Prom_Category_Sync::match( $this->item( 1, '1234', $article ) ), 'The article as the feed cut it' );
+
+		// The main offer of a variable product carries the SKU of one of its variations.
+		update_post_meta( 1234, '_sku', 'XYZ' );
+		update_post_meta( 61, '_sku', 'VAR-M' );
+		F2000CS_Test_State::$products[1234] = new class() {
+			/**
+			 * @param string $type Type.
+			 * @return bool
+			 */
+			public function is_type( $type ) {
+				return 'variable' === $type;
+			}
+
+			/** @return array<int,int> */
+			public function get_children() {
+				return array( 60, 61 );
+			}
+		};
+		$this->assertSame( array( 1234, 'external' ), Prom_Category_Sync::match( $this->item( 1, '1234', 'VAR-M' ) ) );
+	}
+
+	/**
+	 * The server kills a step: what is done is kept and the next event goes on from there.
+	 *
+	 * @return void
+	 */
+	public function test_killed_step_continues_from_the_last_page() {
+		$this->enable_pro();
+		$this->catalog_first_page();
+		F2000CS_Test_State::$post_types[777] = 'product';
+		$this->page( 900, array( $this->item( 899, '777' ) ) );
+
+		// The process dies while the second page is being read.
+		$die = static function ( $url ) {
+			if ( false !== strpos( (string) $url, 'last_id=900' ) ) {
+				throw new \RuntimeException( 'killed' );
+			}
+		};
+		F2000CS_Test_State::$http_get_hook = $die;
+
+		try {
+			Prom_Category_Sync::run( array( 'budget' => 1000 ) );
+			$this->fail( 'The step was expected to die.' );
+		} catch ( \RuntimeException $e ) {
+			$this->assertSame( 'killed', $e->getMessage() );
+		}
+
+		$state = get_option( Prom_Category_Sync::STATE_OPTION );
+		$this->assertSame( 900, $state['last_id'] );
+		$this->assertSame( 100, $state['prom_total'] );
+		$this->assertGreaterThan( time() + \F2000CS\Prom_Api::LOCK_TTL, wp_next_scheduled( Prom_Category_Sync::CONT_HOOK ), 'After the dead lock has expired' );
+
+		// Still locked: the event looks again later instead of being lost.
+		wp_clear_scheduled_hook( Prom_Category_Sync::CONT_HOOK );
+		Prom_Category_Sync::cron_continue();
+		$this->assertNotFalse( wp_next_scheduled( Prom_Category_Sync::CONT_HOOK ) );
+
+		F2000CS_Test_State::$http_get_hook = null;
+		delete_transient( Prom_Category_Sync::LOCK );
+		Prom_Category_Sync::cron_continue();
+
+		$last = Prom_Category_Sync::last_report();
+		$this->assertSame( 'done', $last['status'] );
+		$this->assertSame( 101, $last['prom_total'], 'The first page is not read twice' );
+		$this->assertSame( '100', get_post_meta( 777, Prom_Category_Sync::META_ID, true ) );
+		$this->assertFalse( wp_next_scheduled( Prom_Category_Sync::CONT_HOOK ) );
+	}
 }

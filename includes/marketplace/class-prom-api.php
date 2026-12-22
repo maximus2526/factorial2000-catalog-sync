@@ -32,6 +32,12 @@ class Prom_Api {
 	const VIEW          = 'api';
 
 	/**
+	 * Seconds the lock of a sync step lives; renewed after every page, and longer than the
+	 * slowest page (four attempts of 60 s with pauses).
+	 */
+	const LOCK_TTL = 300;
+
+	/**
 	 * Register hooks.
 	 *
 	 * @return void
@@ -172,6 +178,18 @@ class Prom_Api {
 		}
 
 		return array_values( $result['data']['products'] );
+	}
+
+	/**
+	 * Ask PHP for enough time for one sync step and its last page (best effort).
+	 *
+	 * @param float $budget Seconds of the step.
+	 * @return void
+	 */
+	public static function extend_time_limit( float $budget ): void {
+		if ( function_exists( 'set_time_limit' ) ) {
+			@set_time_limit( (int) ceil( $budget ) + self::LOCK_TTL ); // phpcs:ignore Squiz.PHP.DiscouragedFunctions.Discouraged, WordPress.PHP.NoSilencedErrors.Discouraged -- Best effort.
+		}
 	}
 
 	/**

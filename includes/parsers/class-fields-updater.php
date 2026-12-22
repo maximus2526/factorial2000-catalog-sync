@@ -609,12 +609,68 @@ class Fields_Updater extends XML_Parser {
 			return false;
 		}
 
-		if ( $product->get_manage_stock() && (int) $product->get_stock_quantity() === $quantity ) {
+		$same_quantity = $product->get_manage_stock() && (int) $product->get_stock_quantity() === $quantity;
+
+		if ( ! $same_quantity ) {
+			f2000cs_update_stock_quantity( $product_id, $quantity );
+		}
+
+		$status_changed = $this->sync_status_with_quantity( $product_id, $product, $quantity, $same_quantity );
+
+		if ( $same_quantity && ! $status_changed ) {
 			return false;
 		}
 
-		f2000cs_update_stock_quantity( $product_id, $quantity );
 		wc_delete_product_transients( $product_id );
+
+		return true;
+	}
+
+	/**
+	 * Bring the stock status in line with a managed quantity, as WC_Product::save() does.
+	 *
+	 * Nothing left always takes the product off sale (or to backorder). A quantity above
+	 * zero brings it back only when the quantity has changed and the «status» field is not
+	 * updated in the same run: that field follows the feed's «available».
+	 *
+	 * @param int    $product_id    Product/variation post ID.
+	 * @param object $product       Product.
+	 * @param int    $quantity      Quantity from the feed.
+	 * @param bool   $same_quantity Whether the site already had this quantity.
+	 * @return bool Whether the status changed.
+	 */
+	private function sync_status_with_quantity( int $product_id, $product, int $quantity, bool $same_quantity ): bool {
+		$current = (string) get_post_meta( $product_id, '_stock_status', true );
+
+		if ( $quantity > absint( get_option( 'woocommerce_notify_no_stock_amount', 0 ) ) ) {
+			if ( $same_quantity || in_array( 'status', $this->fields, true ) ) {
+				return false;
+			}
+
+			$status = 'instock';
+		} else {
+			$backorders = method_exists( $product, 'get_backorders' ) ? (string) $product->get_backorders() : 'no';
+			$status     = in_array( $backorders, array( 'yes', 'notify' ), true ) ? 'onbackorder' : 'outofstock';
+
+			// Already not «in stock»: nothing to take off sale.
+			if ( $same_quantity && 'instock' !== $current ) {
+				return false;
+			}
+		}
+
+		if ( $current === $status ) {
+			return false;
+		}
+
+		f2000cs_update_stock_status( $product_id, $status );
+
+		if ( 'product_variation' === get_post_type( $product_id ) ) {
+			$parent_id = (int) wp_get_post_parent_id( $product_id );
+
+			if ( $parent_id ) {
+				$this->sync_parent_stock_status( $parent_id );
+			}
+		}
 
 		return true;
 	}

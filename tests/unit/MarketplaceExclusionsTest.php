@@ -283,4 +283,42 @@ final class F2000CS_Unit_MarketplaceExclusionsTest extends F2000CS_Unit_TestCase
 			$this->assertSame( 'Mil-Tec', Marketplace_Feed::parse_filter_rules( $saved )[0]['value'] );
 		}
 	}
+
+	/**
+	 * Commas: several names, decimal sizes, and shop categories with a comma in the name.
+	 *
+	 * @return void
+	 */
+	public function test_commas_in_values() {
+		$hit = function ( string $field, string $op, string $value, array $row, string $attr = '' ): bool {
+			return Marketplace_Feed::filter_rule_matches( Marketplace_Feed::normalize_filter_rule( $this->rule( $field, $op, $value, 'exclude', $attr ) ), $this->row( $row ) );
+		};
+
+		$hat = array( 'Name' => 'Шапка зимова' );
+		$this->assertTrue( $hit( 'name', 'contains', 'куртка, шапка', $hat ) );
+		$this->assertFalse( $hit( 'name', 'not_contains', 'куртка, шапка', $hat ) );
+		$this->assertFalse( $hit( 'name', 'contains', 'куртка, штани', $hat ) );
+		$this->assertTrue( $hit( 'name', 'is', 'Куртка, чорна', array( 'Name' => 'Куртка, чорна' ) ), 'A name with its own comma' );
+
+		$size = static function ( string $value ): array {
+			return array(
+				'Attribute 2 name'     => 'Розмір',
+				'Attribute 2 value(s)' => $value,
+			);
+		};
+		$this->assertFalse( $hit( 'attribute', 'is', '46,5', $size( '46' ), 'Розмір' ) );
+		$this->assertTrue( $hit( 'attribute', 'is', '46,5', $size( '46, 46,5, 47' ), 'Розмір' ) );
+		$this->assertFalse( $hit( 'attribute', 'is', '46', $size( '46,5' ), 'Розмір' ) );
+		$this->assertTrue( $hit( 'attribute', 'is', '45, 46,5', $size( '46,5' ), 'Розмір' ) );
+		$this->assertTrue( $hit( 'attribute', 'is', '41,42,43', $size( '42' ), 'Розмір' ), 'A list typed without spaces' );
+		$this->assertTrue( $hit( 'attribute', 'is', '41,42', $size( '42' ), 'Розмір' ) );
+
+		Marketplace_Feed::set_filter_category_paths( array( 'Одяг', 'Одяг, взуття', 'Одяг, взуття > Куртки', 'Медицина' ) );
+		$both = array( 'Categories' => 'Одяг\, взуття > Куртки' );
+		$this->assertTrue( $hit( 'category', 'is', 'Одяг, взуття', $both ) );
+		$this->assertTrue( $hit( 'category', 'is', 'Медицина, Одяг,взуття > Куртки', $both ) );
+		$this->assertFalse( $hit( 'category', 'is', 'Одяг, взуття', array( 'Categories' => 'Одяг' ) ), 'Not split into «Одяг» and «взуття»' );
+		$this->assertTrue( $hit( 'category', 'is', 'Медицина, Одяг', array( 'Categories' => 'Одяг' ) ), 'Still a list' );
+		Marketplace_Feed::set_filter_category_paths( null );
+	}
 }

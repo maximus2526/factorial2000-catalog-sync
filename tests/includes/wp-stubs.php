@@ -265,6 +265,20 @@ final class F2000CS_Test_State {
 	public static $terms = array();
 
 	/**
+	 * Terms by taxonomy and slug for get_term_by( 'slug' ).
+	 *
+	 * @var array<string, array<string, object>>
+	 */
+	public static $term_slugs = array();
+
+	/**
+	 * Called with the URL of each wp_remote_get(); may throw to act as a killed process.
+	 *
+	 * @var callable|null
+	 */
+	public static $http_get_hook = null;
+
+	/**
 	 * Object terms set through wp_set_object_terms(): list of [object_id, terms, taxonomy, append].
 	 *
 	 * @var array<int, array>
@@ -352,6 +366,8 @@ final class F2000CS_Test_State {
 		self::$post_meta           = array();
 		self::$updated_posts       = array();
 		self::$terms               = array();
+		self::$term_slugs          = array();
+		self::$http_get_hook       = null;
 		self::$object_terms        = array();
 		self::$post_parents        = array();
 		self::$variable_products   = array();
@@ -1003,6 +1019,10 @@ if ( ! function_exists( 'wp_remote_get' ) ) {
 			'args' => $args,
 		);
 
+		if ( null !== F2000CS_Test_State::$http_get_hook ) {
+			( F2000CS_Test_State::$http_get_hook )( $url );
+		}
+
 		if ( isset( F2000CS_Test_State::$http_get_responses[ $url ] ) ) {
 			$response = F2000CS_Test_State::$http_get_responses[ $url ];
 
@@ -1641,6 +1661,10 @@ if ( ! function_exists( 'get_term_by' ) ) {
 	function get_term_by( $field, $value, $taxonomy = '' ) {
 		if ( 'name' === $field && isset( F2000CS_Test_State::$terms[ $taxonomy ][ (string) $value ] ) ) {
 			return F2000CS_Test_State::$terms[ $taxonomy ][ (string) $value ];
+		}
+
+		if ( 'slug' === $field && isset( F2000CS_Test_State::$term_slugs[ $taxonomy ][ (string) $value ] ) ) {
+			return F2000CS_Test_State::$term_slugs[ $taxonomy ][ (string) $value ];
 		}
 
 		return false;
@@ -2672,5 +2696,36 @@ if ( ! function_exists( 'wpautop' ) ) {
 		}
 
 		return $out;
+	}
+}
+
+if ( ! function_exists( 'wp_convert_hr_to_bytes' ) ) {
+	/**
+	 * @param string $value Size like 256M.
+	 * @return int
+	 */
+	function wp_convert_hr_to_bytes( $value ) {
+		$value = strtolower( trim( $value ) );
+		$bytes = (int) $value;
+		$unit  = substr( $value, -1 );
+
+		foreach ( array( 'k', 'm', 'g' ) as $i => $letter ) {
+			if ( $unit === $letter ) {
+				$bytes *= 1024 ** ( $i + 1 );
+			}
+		}
+
+		return (int) min( $bytes, PHP_INT_MAX );
+	}
+}
+
+if ( ! function_exists( 'human_time_diff' ) ) {
+	/**
+	 * @param int $from From.
+	 * @param int $to   To (0 = now).
+	 * @return string
+	 */
+	function human_time_diff( $from, $to = 0 ) {
+		return (int) round( ( ( $to ? $to : time() ) - $from ) / 60 ) . ' min';
 	}
 }

@@ -263,4 +263,45 @@ final class F2000CS_Unit_PromIdFillTest extends F2000CS_Unit_TestCase {
 		$this->assertStringContainsString( 'view=api', $url );
 		$this->assertStringEndsWith( '#buy-on-prom', $url );
 	}
+
+	/**
+	 * The server kills a step: the filled ids and the position are kept.
+	 *
+	 * @return void
+	 */
+	public function test_killed_step_continues_from_the_last_page() {
+		$this->enable_pro();
+		$first = array();
+		for ( $i = 1; $i <= 100; $i++ ) {
+			F2000CS_Test_State::$post_types[ $i ] = 'product';
+			$first[]                              = $this->item( 1000 - $i, (string) $i );
+		}
+		F2000CS_Test_State::$post_types[200] = 'product';
+		$this->page( 0, $first );
+		$this->page( 900, array( $this->item( 800, '200' ) ) );
+
+		F2000CS_Test_State::$http_get_hook = static function ( $url ) {
+			if ( false !== strpos( (string) $url, 'last_id=900' ) ) {
+				throw new \RuntimeException( 'killed' );
+			}
+		};
+
+		try {
+			Prom_Id_Fill::run( array( 'budget' => 1000 ) );
+			$this->fail( 'The step was expected to die.' );
+		} catch ( \RuntimeException $e ) {
+			$this->assertSame( 900, get_option( Prom_Id_Fill::STATE_OPTION )['last_id'] );
+		}
+
+		$this->assertNotFalse( wp_next_scheduled( Prom_Id_Fill::CONT_HOOK ) );
+
+		F2000CS_Test_State::$http_get_hook = null;
+		delete_transient( Prom_Id_Fill::LOCK );
+		Prom_Id_Fill::cron_continue();
+
+		$last = Prom_Id_Fill::last_report();
+		$this->assertSame( 'done', $last['status'] );
+		$this->assertSame( 101, $last['filled'] );
+		$this->assertFalse( wp_next_scheduled( Prom_Id_Fill::CONT_HOOK ) );
+	}
 }

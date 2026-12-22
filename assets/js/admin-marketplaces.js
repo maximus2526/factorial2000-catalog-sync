@@ -786,6 +786,28 @@
 		});
 	});
 
+	// One JSON field instead of three fields per category: PHP drops fields past max_input_vars.
+	$(document).on('submit', '.f2000cs-prom-pricing-form', function () {
+		var $form = $(this);
+		var rules = {};
+
+		$form.find('.f2000cs-prom-pricing-table tbody tr').each(function () {
+			var $row = $(this);
+			var match = String($row.find('.f2000cs-prom-pricing-comm').attr('name') || '').match(/\[rules\]\[(\d+)\]/);
+
+			if (match) {
+				rules[match[1]] = {
+					commission: String($row.find('.f2000cs-prom-pricing-comm').val() || ''),
+					type: String($row.find('.f2000cs-prom-pricing-type').val() || ''),
+					value: String($row.find('.f2000cs-prom-pricing-val').val() || '')
+				};
+			}
+		});
+
+		$form.find('[data-f2000cs-pricing-rules]').val(JSON.stringify(rules));
+		$form.find('.f2000cs-prom-pricing-table').find('input, select').prop('disabled', true);
+	});
+
 	$(document).on('input search', '.f2000cs-prom-pricing-search', function () {
 		var q = $.trim(String($(this).val() || '')).toLowerCase();
 

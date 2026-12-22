@@ -934,6 +934,7 @@ function f2000cs_marketplaces_page() {
 		$running  = Marketplace_Job::state( $id );
 		$labels   = f2000cs_marketplace_schedule_labels();
 		$fields   = $feed->settings_fields();
+		$health   = Marketplace_Job::health( $feed );
 
 		// Prom refuses prices in a currency it does not know.
 		$feed_currency = Marketplace_Form::resolve( $settings['currency'] ?? '{wc_currency}' );
@@ -1010,6 +1011,19 @@ function f2000cs_marketplaces_page() {
 				<tr>
 					<th scope="row"><?php esc_html_e( 'Остання генерація', 'factorial2000-catalog-sync' ); ?></th>
 					<td>
+						<?php if ( $health['built'] > 0 ) : ?>
+							<p>
+								<?php
+								/* translators: %s: time span, e.g. «3 години» */
+								echo esc_html( sprintf( __( 'Остання успішна: %s тому.', 'factorial2000-catalog-sync' ), human_time_diff( $health['built'] ) ) );
+								?>
+							</p>
+						<?php endif; ?>
+						<?php if ( $health['stuck'] ) : ?>
+							<p class="f2000cs-mp-error"><?php esc_html_e( 'Поточна генерація зупинилась і не рухається. Вона продовжиться з цього місця при наступному запуску WP-Cron; якщо цього не сталося, перевірте WP-Cron і журнал помилок або запустіть генерацію ще раз.', 'factorial2000-catalog-sync' ); ?></p>
+						<?php elseif ( $health['stale'] ) : ?>
+							<p class="f2000cs-mp-error"><?php esc_html_e( 'Файл давно не оновлювався: маркетплейс бачить старі ціни й наявність. Перевірте, чи працює WP-Cron, або запустіть генерацію вручну.', 'factorial2000-catalog-sync' ); ?></p>
+						<?php endif; ?>
 						<?php if ( ! empty( $result['status'] ) ) : ?>
 							<?php if ( 'done' === $result['status'] ) : ?>
 								<?php

@@ -9,6 +9,11 @@
  * feed replaces the published file atomically, and only if it is non-empty and
  * well-formed, so Prom never sees a half-written or empty feed.
  *
+ * A step can be killed at any moment (memory, time limit, a server restart). The
+ * position is saved every few seconds together with the length of the working file,
+ * so the next step cuts off what was written after it and goes on without duplicate
+ * offers; a WP-Cron event scheduled before the work starts makes sure there is one.
+ *
  * @package Factorial2000_Catalog_Sync
  */
 
@@ -48,7 +53,29 @@ class Marketplace_Job {
 	 * older version mid-build, e.g. with a row offset instead of an id cursor)
 	 * is restarted instead of being continued.
 	 */
-	const STATE_VERSION = 2;
+	const STATE_VERSION = 3;
+
+	/**
+	 * Seconds of work between two saved positions.
+	 */
+	const SAVE_EVERY = 3;
+
+	/**
+	 * Steps that may die at the same position before the build is given up: a product
+	 * that kills PHP every time would otherwise be retried forever.
+	 */
+	const MAX_CRASHES = 3;
+
+	/**
+	 * Share of the PHP memory limit after which a step stops and leaves the rest to a
+	 * new request.
+	 */
+	const MEMORY_SHARE = 0.7;
+
+	/**
+	 * A running build without a saved position for this long is shown as stuck.
+	 */
+	const STUCK_AFTER = 900;
 
 	/**
 	 * A running build older than this is treated as dead and may be restarted.
@@ -189,6 +216,11 @@ class Marketplace_Job {
 			'started'      => time(),
 			// What the units leave for the feed's after_publish().
 			'publish_data' => array(),
+			// Length of the working file at this position.
+			'bytes'        => 0,
+			// Steps that began at this position and did not come back.
+			'crashes'      => 0,
+			'updated'      => time(),
 		);
 
 		update_option( self::state_option( $feed->id() ), $state, false );
@@ -247,10 +279,33 @@ class Marketplace_Job {
 				$state = self::start( $feed );
 			}
 
-			$tree   = Marketplace_Category_Tree::from_array( (array) $state['tree'] );
-			$phases = $source->phases();
-			$tmp    = Marketplace_Storage::build_path( $feed );
-			$out    = fopen( $tmp, 'ab' );
+			$tmp = Marketplace_Storage::build_path( $feed );
+
+			// The working file lost what the state counts on: only a fresh build is complete.
+			if ( ! self::rewind_file( $tmp, (int) ( $state['bytes'] ?? 0 ) ) ) {
+				$state = self::start( $feed );
+			}
+
+			if ( (int) ( $state['crashes'] ?? 0 ) >= self::MAX_CRASHES ) {
+				throw new \RuntimeException(
+					sprintf(
+						/* translators: 1: number of attempts, 2: product id */
+						esc_html__( 'Генерація %1$d рази поспіль обірвалась на тому самому місці (товари після ID %2$d) — найімовірніше, бракує пам’яті PHP або помилка в одному з цих товарів. Подробиці — в журналі помилок сервера.', 'factorial2000-catalog-sync' ),
+						(int) self::MAX_CRASHES,
+						(int) $state['offset']
+					)
+				);
+			}
+
+			// Counted before the work and reset by the next saved position.
+			$state['crashes'] = (int) ( $state['crashes'] ?? 0 ) + 1;
+			update_option( self::state_option( $id ), $state, false );
+			self::arm_watchdog( $id );
+
+			$memory_stop = self::memory_ceiling();
+			$tree        = Marketplace_Category_Tree::from_array( (array) $state['tree'] );
+			$phases      = $source->phases();
+			$out         = fopen( $tmp, 'ab' );
 
 			if ( ! $out ) {
 				throw new \RuntimeException( esc_html__( 'Не вдалося відкрити робочий файл вигрузки.', 'factorial2000-catalog-sync' ) );
@@ -259,6 +314,15 @@ class Marketplace_Job {
 			$deadline = microtime( true ) + max( 1, $budget );
 			$done     = false;
 			$touched  = time();
+			$saved    = microtime( true );
+			$low      = false;
+
+			/**
+			 * Filters the seconds of work between two saved positions of a build.
+			 *
+			 * @param int $seconds Default 3.
+			 */
+			$save_every = (float) apply_filters( 'f2000cs_marketplace_save_every', self::SAVE_EVERY );
 
 			while ( microtime( true ) < $deadline ) {
 				$phase = $phases[ (int) $state['phase'] ] ?? null;
@@ -316,15 +380,34 @@ class Marketplace_Job {
 					++$state['phase'];
 					$state['offset'] = 0;
 				}
+
+				if ( microtime( true ) - $saved >= $save_every ) {
+					$state = self::save_position( $id, $state, $tree, $out );
+					$saved = microtime( true );
+				}
+
+				// Products of the page stay in the request's object cache; a shared
+				// (persistent) cache is not touched.
+				unset( $page, $unit, $res );
+				f2000cs_flush_runtime_cache();
+
+				if ( $memory_stop > 0 && memory_get_usage() >= $memory_stop ) {
+					gc_collect_cycles();
+
+					if ( memory_get_usage() >= $memory_stop ) {
+						$low = true;
+						break;
+					}
+				}
 			}
 
+			$state = self::save_position( $id, $state, $tree, $out );
 			fclose( $out );
-
-			$state['tree'] = $tree->to_array();
 
 			if ( $done ) {
 				$result = self::finalize( $feed, $settings, $tree, $state );
 				delete_option( self::state_option( $id ) );
+				wp_clear_scheduled_hook( self::CONT_HOOK, array( $id ) );
 				self::release_lock( $id );
 
 				// Data changed while this build ran: queue one more, it starts fresh.
@@ -335,10 +418,12 @@ class Marketplace_Job {
 				return $result;
 			}
 
-			update_option( self::state_option( $id ), $state, false );
 			self::release_lock( $id );
 
-			return array( 'status' => 'running' ) + self::progress( $state );
+			return array(
+				'status'     => 'running',
+				'low_memory' => $low,
+			) + self::progress( $state );
 		} catch ( \Throwable $e ) {
 			self::release_lock( $id );
 			delete_option( self::accept_drop_option( $id ) );
@@ -351,9 +436,150 @@ class Marketplace_Job {
 
 			update_option( self::result_option( $id ), $result, false );
 			delete_option( self::state_option( $id ) );
+			wp_clear_scheduled_hook( self::CONT_HOOK, array( $id ) );
 
 			return $result;
 		}
+	}
+
+	/**
+	 * Save the position reached: counters, tree and the length of the working file.
+	 *
+	 * @param string                    $id    Feed id.
+	 * @param array<string,mixed>       $state State.
+	 * @param Marketplace_Category_Tree $tree  Category tree.
+	 * @param resource                  $out   Working file.
+	 * @return array<string,mixed> The saved state.
+	 */
+	private static function save_position( string $id, array $state, Marketplace_Category_Tree $tree, $out ): array {
+		// The offers must be in the file before the state counts on them.
+		fflush( $out );
+
+		$state['tree']    = $tree->to_array();
+		$state['bytes']   = (int) ( fstat( $out )['size'] ?? 0 );
+		$state['crashes'] = 0;
+		$state['updated'] = time();
+
+		update_option( self::state_option( $id ), $state, false );
+
+		return $state;
+	}
+
+	/**
+	 * Cut the working file back to the saved position.
+	 *
+	 * A step that was killed may have written offers after it; they are built again.
+	 *
+	 * @param string $path  Working file.
+	 * @param int    $bytes Length at the saved position.
+	 * @return bool False when the file is missing or shorter than that.
+	 */
+	private static function rewind_file( string $path, int $bytes ): bool {
+		clearstatcache( true, $path );
+
+		$size = is_file( $path ) ? (int) filesize( $path ) : -1;
+
+		if ( $size <= $bytes ) {
+			return $size === $bytes;
+		}
+
+		$file = fopen( $path, 'r+b' );
+
+		if ( ! $file ) {
+			return false;
+		}
+
+		$ok = ftruncate( $file, $bytes );
+		fclose( $file );
+		clearstatcache( true, $path );
+
+		return $ok;
+	}
+
+	/**
+	 * Schedule the continuation that picks the build up if this step never comes back.
+	 *
+	 * Later than the lock of a dead step lives. Every step moves it forward.
+	 *
+	 * @param string $id Feed id.
+	 * @return void
+	 */
+	private static function arm_watchdog( string $id ): void {
+		self::schedule_continue( $id, self::LOCK_TTL + 60 );
+	}
+
+	/**
+	 * (Re)schedule the only continuation event of a feed.
+	 *
+	 * @param string $id    Feed id.
+	 * @param int    $delay Seconds from now.
+	 * @return void
+	 */
+	private static function schedule_continue( string $id, int $delay ): void {
+		wp_clear_scheduled_hook( self::CONT_HOOK, array( $id ) );
+		wp_schedule_single_event( time() + $delay, self::CONT_HOOK, array( $id ) );
+	}
+
+	/**
+	 * Memory use (bytes) at which a step stops; 0 when PHP has no limit.
+	 *
+	 * A request that is already heavy (another cron job ran before) still gets half of
+	 * what is left, so the build moves on in any case.
+	 *
+	 * @return int
+	 */
+	private static function memory_ceiling(): int {
+		if ( function_exists( 'wp_raise_memory_limit' ) ) {
+			wp_raise_memory_limit( 'f2000cs_marketplace' );
+		}
+
+		$raw   = (string) ini_get( 'memory_limit' );
+		$limit = '' === trim( $raw ) || (int) $raw < 0 ? 0 : (int) wp_convert_hr_to_bytes( $raw );
+
+		/**
+		 * Filters the PHP memory limit a feed step reckons with (bytes, 0 = no limit).
+		 *
+		 * @param int $limit Bytes.
+		 */
+		$limit = (int) apply_filters( 'f2000cs_marketplace_memory_limit', $limit );
+
+		if ( $limit <= 0 ) {
+			return 0;
+		}
+
+		$used = memory_get_usage();
+
+		return (int) max( $limit * self::MEMORY_SHARE, $used + max( 0, $limit - $used ) / 2 );
+	}
+
+	/**
+	 * Whether the feed is kept fresh, for the admin screen.
+	 *
+	 * @param Marketplace_Feed $feed Feed.
+	 * @return array{built:int,stuck:bool,stale:bool} Time of the last successful build (0 = never),
+	 *                                               a build that does not move, a file older than
+	 *                                               the schedule allows.
+	 */
+	public static function health( Marketplace_Feed $feed ): array {
+		$id       = $feed->id();
+		$built    = (int) Marketplace_Storage::info( $feed )['mtime'];
+		$state    = self::state( $id );
+		$settings = Marketplace_Registry::settings( $id );
+		$schedule = (string) ( $settings['schedule'] ?? 'off' );
+		$every    = 0;
+
+		if ( 'off' !== $schedule ) {
+			$every = (int) ( wp_get_schedules()[ $schedule ]['interval'] ?? DAY_IN_SECONDS );
+		} elseif ( ! empty( $settings['after_sync'] ) ) {
+			$every = DAY_IN_SECONDS;
+		}
+
+		return array(
+			'built' => $built,
+			'stuck' => (bool) $state && time() - (int) ( $state['updated'] ?? $state['started'] ?? 0 ) > self::STUCK_AFTER,
+			// Two missed builds, with an hour for WP-Cron to be late.
+			'stale' => $built > 0 && $every > 0 && time() - $built > 2 * $every + HOUR_IN_SECONDS,
+		);
 	}
 
 	/**
@@ -372,7 +598,8 @@ class Marketplace_Job {
 		do {
 			$result  = self::step( $id, min( 15, max( 1, $deadline - time() ) ), $source, $restart );
 			$restart = false;
-		} while ( 'running' === $result['status'] && time() < $deadline );
+			// Low on memory: only a new request frees it.
+		} while ( 'running' === $result['status'] && empty( $result['low_memory'] ) && time() < $deadline );
 
 		return $result;
 	}
@@ -869,6 +1096,13 @@ class Marketplace_Job {
 	}
 
 	/**
+	 * Feed this request has already built from WP-Cron.
+	 *
+	 * @var string
+	 */
+	private static $cron_feed = '';
+
+	/**
 	 * Shared body of both cron callbacks.
 	 *
 	 * @param string $id      Feed id.
@@ -898,6 +1132,19 @@ class Marketplace_Job {
 			}
 		}
 
+		// One feed per request: the second one would start with the memory of the first.
+		if ( '' !== self::$cron_feed && $id !== self::$cron_feed ) {
+			if ( ! $restart ) {
+				self::schedule_continue( $id, 60 );
+			} elseif ( ! wp_next_scheduled( self::SYNC_HOOK, array( $id ) ) ) {
+				wp_schedule_single_event( time() + 60, self::SYNC_HOOK, array( $id ) );
+			}
+
+			return;
+		}
+
+		self::$cron_feed = $id;
+
 		if ( function_exists( 'set_time_limit' ) ) {
 			@set_time_limit( 300 ); // phpcs:ignore Squiz.PHP.DiscouragedFunctions.Discouraged, WordPress.PHP.NoSilencedErrors.Discouraged -- Best effort.
 		}
@@ -911,11 +1158,16 @@ class Marketplace_Job {
 				wp_schedule_single_event( time() + 60, self::SYNC_HOOK, array( $id ) );
 			}
 
+			// This event is spent; the holder of the lock may be dead.
+			if ( ! $restart && ! wp_next_scheduled( self::CONT_HOOK, array( $id ) ) ) {
+				self::arm_watchdog( $id );
+			}
+
 			return;
 		}
 
-		if ( 'running' === $result['status'] && ! wp_next_scheduled( self::CONT_HOOK, array( $id ) ) ) {
-			wp_schedule_single_event( time() + 30, self::CONT_HOOK, array( $id ) );
+		if ( 'running' === $result['status'] ) {
+			self::schedule_continue( $id, 30 );
 		}
 	}
 

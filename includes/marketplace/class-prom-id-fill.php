@@ -60,9 +60,9 @@ class Prom_Id_Fill {
 		/**
 		 * Filters the time budget (seconds) of one WP-Cron step of the Prom id fill.
 		 *
-		 * @param float $seconds Default 120.
+		 * @param float $seconds Default 40.
 		 */
-		return (float) apply_filters( 'f2000cs_prom_id_fill_time_budget', 120 );
+		return (float) apply_filters( 'f2000cs_prom_id_fill_time_budget', 40 );
 	}
 
 	/**
@@ -76,12 +76,17 @@ class Prom_Id_Fill {
 			return;
 		}
 
-		self::run(
+		$report = self::run(
 			array(
 				'budget' => self::time_budget(),
 				'resume' => true,
 			)
 		);
+
+		// Another step still holds the lock: this event is spent, so look again later.
+		if ( 'locked' === $report['status'] && ! wp_next_scheduled( self::CONT_HOOK ) ) {
+			wp_schedule_single_event( time() + Prom_Api::LOCK_TTL, self::CONT_HOOK );
+		}
 	}
 
 	/**
@@ -115,7 +120,7 @@ class Prom_Id_Fill {
 				$report['message'] = 'Another fill is running.';
 				return $report;
 			}
-			set_transient( self::LOCK, 1, 10 * MINUTE_IN_SECONDS );
+			set_transient( self::LOCK, 1, Prom_Api::LOCK_TTL );
 
 			$state = get_option( self::STATE_OPTION, array() );
 
@@ -123,6 +128,13 @@ class Prom_Id_Fill {
 				$report = array_merge( $report, $state );
 			}
 			delete_option( self::STATE_OPTION );
+		}
+
+		$resumable = ! $dry_run && $budget > 0;
+
+		if ( $resumable ) {
+			Prom_Api::extend_time_limit( $budget );
+			self::checkpoint( $report );
 		}
 
 		while ( true ) {
@@ -151,12 +163,40 @@ class Prom_Id_Fill {
 				return self::hand_over( $report );
 			}
 
+			if ( $resumable ) {
+				self::checkpoint( $report );
+			} elseif ( ! $dry_run ) {
+				set_transient( self::LOCK, 1, Prom_Api::LOCK_TTL );
+			}
+
 			Prom_Api::pause( $pause_ms );
 		}
 
 		$report['status'] = 'done';
 
 		return self::finish( $report );
+	}
+
+	/**
+	 * Save the position after a page, so a step the server kills goes on from here.
+	 *
+	 * The continuation is scheduled in advance, for after the lock of a dead step has
+	 * expired; a step that ends normally replaces or clears it.
+	 *
+	 * @param array $report Report so far.
+	 * @return void
+	 */
+	private static function checkpoint( array $report ): void {
+		$state           = $report;
+		$state['status'] = 'continued';
+		++$state['steps'];
+
+		update_option( self::STATE_OPTION, $state, false );
+		set_transient( self::LOCK, 1, Prom_Api::LOCK_TTL );
+
+		if ( ! wp_next_scheduled( self::CONT_HOOK ) ) {
+			wp_schedule_single_event( time() + Prom_Api::LOCK_TTL + MINUTE_IN_SECONDS, self::CONT_HOOK );
+		}
 	}
 
 	/**
@@ -199,9 +239,9 @@ class Prom_Id_Fill {
 		++$state['steps'];
 		update_option( self::STATE_OPTION, $state, false );
 
-		if ( ! wp_next_scheduled( self::CONT_HOOK ) ) {
-			wp_schedule_single_event( time() + 30, self::CONT_HOOK );
-		}
+		// Sooner than the safety continuation of checkpoint().
+		wp_clear_scheduled_hook( self::CONT_HOOK );
+		wp_schedule_single_event( time() + 30, self::CONT_HOOK );
 
 		delete_transient( self::LOCK );
 
@@ -287,6 +327,7 @@ class Prom_Id_Fill {
 
 		delete_transient( self::LOCK );
 		delete_option( self::STATE_OPTION );
+		wp_clear_scheduled_hook( self::CONT_HOOK );
 		update_option( self::LAST_OPTION, $report, false );
 
 		if ( function_exists( 'f2000cs_log' ) ) {
@@ -497,7 +538,7 @@ class Prom_Id_Fill {
 		if ( '' === Prom_Api::token() ) {
 			$notice = 'needs_key';
 		} else {
-			$result = self::run( array( 'budget' => min( 60.0, self::time_budget() ) ) );
+			$result = self::run( array( 'budget' => min( 20.0, self::time_budget() ) ) );
 			$notice = array(
 				'continued' => 'ids_continued',
 				'done'      => 'ids_done',

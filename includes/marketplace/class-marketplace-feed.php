@@ -28,6 +28,13 @@ defined( 'ABSPATH' ) || exit;
 abstract class Marketplace_Feed {
 
 	/**
+	 * Shop category paths for the filter rules, per request.
+	 *
+	 * @var array<int,string>|null
+	 */
+	private static $category_paths = null;
+
+	/**
 	 * Example products kept per skip reason for the admin report.
 	 */
 	const MAX_EXAMPLES = 5;
@@ -663,7 +670,7 @@ abstract class Marketplace_Feed {
 
 				foreach ( $langs( $own_or_parent( 'Categories' ) ) as $text ) {
 					foreach ( Marketplace_Text::parse_category_paths( $text ) as $path ) {
-						$out[] = Marketplace_Text::lower( implode( '>', $path ) );
+						$out[] = (string) preg_replace( '/\s*,\s*/u', ', ', Marketplace_Text::lower( implode( '>', $path ) ) );
 					}
 				}
 
@@ -724,11 +731,7 @@ abstract class Marketplace_Feed {
 					for ( $i = 1; $i <= 40; $i++ ) {
 						if ( in_array( $want, array_map( array( Marketplace_Text::class, 'lower' ), $langs( Marketplace_Text::clean( $source[ "Attribute {$i} name" ] ?? '' ) ) ), true ) ) {
 							foreach ( $langs( (string) ( $source[ "Attribute {$i} value(s)" ] ?? '' ) ) as $text ) {
-								foreach ( explode( ',', Marketplace_Text::lower( $text ) ) as $v ) {
-									if ( '' !== trim( $v ) ) {
-										$out[] = trim( $v );
-									}
-								}
+								$out = array_merge( $out, self::split_filter_list( Marketplace_Text::lower( $text ) ) );
 							}
 						}
 					}
@@ -738,6 +741,124 @@ abstract class Marketplace_Feed {
 		}
 
 		return array();
+	}
+
+	/**
+	 * Split a comma-separated list, keeping decimal commas: «46,5, 47» is 46,5 and 47.
+	 *
+	 * @param string $text List.
+	 * @return array<int,string>
+	 */
+	private static function split_filter_list( string $text ): array {
+		return array_values( array_filter( array_map( 'trim', (array) preg_split( '/(?<!\d),|,(?!\d)/', $text ) ), 'strlen' ) );
+	}
+
+	/**
+	 * Values a rule looks for (lower case): «any of them».
+	 *
+	 * A comma separates values, except where it belongs to one: a decimal («46,5») and a
+	 * shop category with a comma in its name («Одяг, взуття»).
+	 *
+	 * @param string $field Rule field.
+	 * @param string $value Rule value.
+	 * @return array<int,string>
+	 */
+	private static function filter_wants( string $field, string $value ): array {
+		$value = Marketplace_Text::lower( $value );
+
+		if ( 'stock' === $field ) {
+			return array( $value );
+		}
+
+		if ( 'category' === $field ) {
+			return self::filter_category_wants( $value );
+		}
+
+		$wants = array();
+
+		foreach ( self::split_filter_list( $value ) as $want ) {
+			$wants[] = $want;
+
+			// «41,42,43» or «41,42» typed without spaces is a list, not one number.
+			if ( preg_match( '/\d,\d/', $want ) && ! preg_match( '/^[^,]*\d,\d(?!\d)[^,]*$/', $want ) ) {
+				$wants = array_merge( $wants, array_filter( array_map( 'trim', explode( ',', $want ) ), 'strlen' ) );
+			}
+		}
+
+		// A product name may contain the comma itself: the whole text is one more value.
+		if ( 'name' === $field ) {
+			array_unshift( $wants, $value );
+		}
+
+		return array_values( array_unique( $wants ) );
+	}
+
+	/**
+	 * Category paths of a rule value: neighbouring parts that together are a shop category
+	 * stay one value, the longest first.
+	 *
+	 * @param string $value Rule value, lower case.
+	 * @return array<int,string>
+	 */
+	private static function filter_category_wants( string $value ): array {
+		$normalize = static function ( string $path ): string {
+			return trim( (string) preg_replace( array( '/\s*>\s*/u', '/\s*,\s*/u' ), array( '>', ', ' ), $path ) );
+		};
+
+		$parts = array_values( array_filter( array_map( 'trim', explode( ',', $value ) ), 'strlen' ) );
+		$total = count( $parts );
+
+		if ( $total < 2 ) {
+			return array_map( $normalize, $parts );
+		}
+
+		$known = array();
+
+		foreach ( self::filter_category_paths() as $path ) {
+			$known[ $normalize( Marketplace_Text::lower( $path ) ) ] = true;
+		}
+
+		$wants = array();
+		$at    = 0;
+
+		while ( $at < $total ) {
+			$take = 1;
+
+			for ( $length = $total - $at; $length > 1; $length-- ) {
+				if ( isset( $known[ $normalize( implode( ', ', array_slice( $parts, $at, $length ) ) ) ] ) ) {
+					$take = $length;
+					break;
+				}
+			}
+
+			$wants[] = $normalize( implode( ', ', array_slice( $parts, $at, $take ) ) );
+			$at     += $take;
+		}
+
+		return $wants;
+	}
+
+	/**
+	 * Shop category paths, read once per request.
+	 *
+	 * @return array<int,string>
+	 */
+	private static function filter_category_paths(): array {
+		if ( null === self::$category_paths ) {
+			self::$category_paths = array_column( Marketplace_Form::load_categories(), 'path' );
+		}
+
+		return self::$category_paths;
+	}
+
+	/**
+	 * Set the shop category paths the rules know (null: read them from the shop again).
+	 *
+	 * @param array<int,string>|null $paths Paths.
+	 * @return void
+	 */
+	public static function set_filter_category_paths( ?array $paths ): void {
+		self::$category_paths = $paths;
 	}
 
 	/**
@@ -767,20 +888,7 @@ abstract class Marketplace_Feed {
 			return false;
 		}
 
-		$wants = array_values( array_filter( array_map( 'trim', explode( ',', Marketplace_Text::lower( $rule['value'] ) ) ), 'strlen' ) );
-
-		if ( 'category' === $rule['field'] ) {
-			$wants = array_map(
-				static function ( $w ) {
-					return (string) preg_replace( '/\s*>\s*/u', '>', $w );
-				},
-				$wants
-			);
-		}
-
-		if ( 'stock' === $rule['field'] || 'name' === $rule['field'] ) {
-			$wants = array( Marketplace_Text::lower( $rule['value'] ) );
-		}
+		$wants = self::filter_wants( $rule['field'], $rule['value'] );
 
 		$positive = array(
 			'is_not'       => 'is',

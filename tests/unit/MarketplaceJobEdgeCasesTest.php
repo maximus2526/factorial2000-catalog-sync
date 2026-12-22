@@ -105,6 +105,13 @@ final class F2000CS_Edge_Source implements Marketplace_Unit_Source {
 	private $fail;
 
 	/**
+	 * Called with the cursor before every page.
+	 *
+	 * @var callable|null
+	 */
+	public $before = null;
+
+	/**
 	 * @param int  $count Number of units.
 	 * @param bool $fail  Throw on fetch.
 	 */
@@ -129,6 +136,10 @@ final class F2000CS_Edge_Source implements Marketplace_Unit_Source {
 	public function fetch( string $phase, int $offset, int $limit ): array {
 		if ( $this->fail ) {
 			throw new RuntimeException( 'source exploded' );
+		}
+
+		if ( null !== $this->before ) {
+			( $this->before )( $offset );
 		}
 
 		$units = array();
@@ -680,5 +691,227 @@ final class F2000CS_Unit_MarketplaceJobEdgeCasesTest extends F2000CS_Unit_TestCa
 
 		$this->assertCount( 1, Marketplace_Storage::parts( $feed ), 'Back to one file' );
 		$this->assertFileDoesNotExist( Marketplace_Storage::part_path( $feed, 2 ) );
+	}
+
+	/**
+	 * Run something that is killed in the middle: it never returns, and no catch or
+	 * finally of the build runs. The caller keeps the fiber alive to the end of the test.
+	 *
+	 * @param callable $work Work that calls Fiber::suspend() where it dies.
+	 * @return Fiber
+	 */
+	private function killed( callable $work ): Fiber {
+		$fiber = new Fiber( $work );
+		$fiber->start();
+		$this->assertTrue( $fiber->isSuspended(), 'The work was expected to die' );
+		delete_transient( 'f2000cs_mp_lock_edge' ); // LOCK_TTL has passed.
+
+		return $fiber;
+	}
+
+	/**
+	 * Source that dies at a cursor.
+	 *
+	 * @param int $count Units.
+	 * @param int $at    Cursor.
+	 * @return F2000CS_Edge_Source
+	 */
+	private function dying_source( int $count, int $at ): F2000CS_Edge_Source {
+		$source         = new F2000CS_Edge_Source( $count );
+		$source->before = static function ( int $offset ) use ( $at ) {
+			if ( $offset === $at ) {
+				Fiber::suspend();
+			}
+		};
+
+		return $source;
+	}
+
+	/**
+	 * Ids of the published feed.
+	 *
+	 * @return array<int,int>
+	 */
+	private function published_ids(): array {
+		return $this->offer_ids( Marketplace_Storage::path( Marketplace_Registry::get( 'edge' ) ) );
+	}
+
+	/**
+	 * A build killed after a saved position: offers written later are cut off, not doubled.
+	 *
+	 * @return void
+	 */
+	public function test_killed_step_resumes_without_duplicates(): void {
+		$every = 0;
+		add_filter(
+			'f2000cs_marketplace_save_every',
+			static function () use ( &$every ) {
+				return $every;
+			}
+		);
+
+		// Saved after every page up to 40; then nothing is saved and it dies at 80.
+		$source         = new F2000CS_Edge_Source( 105 );
+		$source->before = static function ( int $offset ) use ( &$every ) {
+			if ( 80 === $offset ) {
+				Fiber::suspend();
+			}
+		};
+		$first          = $this->killed(
+			static function () use ( $source ) {
+				Marketplace_Job::step( 'edge', 100, $source );
+			}
+		);
+		$state          = Marketplace_Job::state( 'edge' );
+		$this->assertSame( 80, $state['offset'] );
+		$this->assertNotFalse( wp_next_scheduled( Marketplace_Job::CONT_HOOK, array( 'edge' ) ), 'Scheduled before the work' );
+		$this->assertGreaterThan( time() + Marketplace_Job::LOCK_TTL, wp_next_scheduled( Marketplace_Job::CONT_HOOK, array( 'edge' ) ) );
+
+		// The state is older than the file, as after a kill between two saved positions.
+		$tmp = Marketplace_Storage::build_path( Marketplace_Registry::get( 'edge' ) );
+		file_put_contents( $tmp, "      <offer id=\"81\"/>\n      <offer id=\"82\"/>\n      <off", FILE_APPEND );
+
+		$result = Marketplace_Job::step( 'edge', 100, new F2000CS_Edge_Source( 105 ), false, true );
+
+		$this->assertSame( 'done', $result['status'] );
+		$this->assertSame( 105, $result['exported'] );
+		$this->assertSame( range( 1, 105 ), $this->published_ids() );
+		$this->assertFalse( wp_next_scheduled( Marketplace_Job::CONT_HOOK, array( 'edge' ) ), 'Nothing left to continue' );
+		unset( $first );
+	}
+
+	/**
+	 * Killed before the first saved position, and with the working file gone.
+	 *
+	 * @return void
+	 */
+	public function test_killed_step_without_a_position_or_file(): void {
+		$first  = $this->killed(
+			function () {
+				Marketplace_Job::step( 'edge', 100, $this->dying_source( 45, 40 ) );
+			}
+		);
+		$result = Marketplace_Job::step( 'edge', 100, new F2000CS_Edge_Source( 45 ), false, true );
+		$this->assertSame( range( 1, 45 ), $this->published_ids() );
+		$this->assertSame( 45, $result['exported'] );
+
+		// The process is gone, and its open file with it (Windows would not delete it).
+		unset( $first );
+		add_filter( 'f2000cs_marketplace_save_every', '__return_false' );
+		$second = $this->killed(
+			function () {
+				Marketplace_Job::step( 'edge', 100, $this->dying_source( 45, 40 ), true );
+			}
+		);
+		unset( $second );
+		unlink( Marketplace_Storage::build_path( Marketplace_Registry::get( 'edge' ) ) );
+		$result = Marketplace_Job::step( 'edge', 100, new F2000CS_Edge_Source( 45 ), false, true );
+		$this->assertSame( 'done', $result['status'] );
+		$this->assertSame( 45, $result['exported'], 'Started over: the first offers were in the lost file' );
+		$this->assertCount( 45, $this->published_ids() );
+	}
+
+	/**
+	 * A product that kills PHP every time does not keep the build running forever.
+	 *
+	 * @return void
+	 */
+	public function test_repeated_crash_at_one_place_is_reported(): void {
+		add_filter( 'f2000cs_marketplace_save_every', '__return_false' );
+		$dead = array();
+
+		// The first one dies having reached the place, the others begin there.
+		for ( $i = 0; $i <= Marketplace_Job::MAX_CRASHES; $i++ ) {
+			$dead[] = $this->killed(
+				function () {
+					Marketplace_Job::step( 'edge', 100, $this->dying_source( 45, 20 ) );
+				}
+			);
+		}
+
+		$result = Marketplace_Job::step( 'edge', 100, $this->dying_source( 45, 20 ), false, true );
+
+		$this->assertSame( 'error', $result['status'] );
+		$this->assertStringContainsString( 'ID 20', $result['message'] );
+		$this->assertSame( array(), Marketplace_Job::state( 'edge' ) );
+		$this->assertFalse( wp_next_scheduled( Marketplace_Job::CONT_HOOK, array( 'edge' ) ) );
+	}
+
+	/**
+	 * Low on memory: the step keeps its position and a new request goes on.
+	 *
+	 * @return void
+	 */
+	public function test_memory_stop_continues_in_a_new_request(): void {
+		$ballast        = '';
+		$source         = new F2000CS_Edge_Source( 100 );
+		$source->before = static function ( int $offset ) use ( &$ballast ) {
+			if ( 40 === $offset ) {
+				$ballast = str_repeat( 'x', 80 * 1024 * 1024 );
+			}
+		};
+		$limit          = memory_get_usage() + 100 * 1024 * 1024;
+		add_filter(
+			'f2000cs_marketplace_memory_limit',
+			static function () use ( $limit ) {
+				return $limit;
+			}
+		);
+
+		$result = Marketplace_Job::run( 'edge', 60, $source );
+
+		$this->assertSame( 'running', $result['status'] );
+		$this->assertTrue( $result['low_memory'] );
+		$this->assertSame( 60, Marketplace_Job::state( 'edge' )['offset'], 'Stopped after the page that took the memory' );
+		$this->assertNotFalse( wp_next_scheduled( Marketplace_Job::CONT_HOOK, array( 'edge' ) ) );
+
+		$ballast = '';
+		$result  = Marketplace_Job::step( 'edge', 60, new F2000CS_Edge_Source( 100 ), false, true );
+		$this->assertSame( 'done', $result['status'] );
+		$this->assertSame( range( 1, 100 ), $this->published_ids() );
+	}
+
+	/**
+	 * Two feeds due in one WP-Cron request: the second one gets a request of its own.
+	 *
+	 * @return void
+	 */
+	public function test_one_feed_per_cron_request(): void {
+		$this->enable_pro();
+		$fed = new ReflectionProperty( Marketplace_Job::class, 'cron_feed' );
+		$fed->setValue( null, 'prom' );
+
+		Marketplace_Job::cron_build( 'edge' );
+		$this->assertSame( array(), Marketplace_Job::state( 'edge' ) );
+		$this->assertNotFalse( wp_next_scheduled( Marketplace_Job::SYNC_HOOK, array( 'edge' ) ) );
+
+		Marketplace_Job::cron_continue( 'edge' );
+		$this->assertNotFalse( wp_next_scheduled( Marketplace_Job::CONT_HOOK, array( 'edge' ) ) );
+		$this->assertSame( array(), Marketplace_Job::last_result( 'edge' ) );
+
+		$fed->setValue( null, '' );
+	}
+
+	/**
+	 * The admin screen knows a stuck build and an old file.
+	 *
+	 * @return void
+	 */
+	public function test_health(): void {
+		$feed = Marketplace_Registry::get( 'edge' );
+		$this->assertSame( array( 'built' => 0, 'stuck' => false, 'stale' => false ), Marketplace_Job::health( $feed ) );
+
+		Marketplace_Job::step( 'edge', 10, new F2000CS_Edge_Source( 3 ) );
+		Marketplace_Registry::save_settings( 'edge', array( 'after_sync' => '1' ) );
+		$health = Marketplace_Job::health( $feed );
+		$this->assertEqualsWithDelta( time(), $health['built'], 5 );
+		$this->assertFalse( $health['stale'] );
+
+		touch( Marketplace_Storage::path( $feed ), time() - 3 * DAY_IN_SECONDS );
+		clearstatcache();
+		$this->assertTrue( Marketplace_Job::health( $feed )['stale'] );
+
+		update_option( Marketplace_Job::state_option( 'edge' ), array( 'updated' => time() - Marketplace_Job::STUCK_AFTER - 1 ), false );
+		$this->assertTrue( Marketplace_Job::health( $feed )['stuck'] );
 	}
 }

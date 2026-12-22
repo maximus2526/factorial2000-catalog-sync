@@ -207,4 +207,87 @@ class PromDynamicPricingTest extends F2000CS_Unit_TestCase {
 		$this->assertStringContainsString( '20.19', $html );
 		$this->assertStringContainsString( 'f2000cs-prom-pricing-apply-all', $html );
 	}
+
+	public function test_rounding_never_goes_below_the_site_price(): void {
+		Prom_Dynamic_Pricing::save_settings(
+			array(
+				'rounding' => '10',
+				'default'  => array(
+					'type'  => 'margin',
+					'value' => 15,
+				),
+			)
+		);
+
+		$this->assertSame( array( 4.71, null ), Prom_Dynamic_Pricing::apply_pair( 4.0, null, '' ) );
+		$this->assertSame( array( 4.71, 5.88 ), Prom_Dynamic_Pricing::apply_pair( 4.0, 5.0, '' ) );
+		$this->assertSame( array( 120.0, null ), Prom_Dynamic_Pricing::apply_pair( 100.0, null, '' ) );
+
+		foreach ( array( '1', '5', '10' ) as $rounding ) {
+			foreach ( array( 0.3, 1, 4, 7, 12, 101, 999 ) as $price ) {
+				$settings = array(
+					'rounding' => $rounding,
+					'default'  => array(
+						'type'  => 'markup',
+						'value' => 1.0,
+					),
+					'rules'    => array(),
+				);
+				$this->assertGreaterThanOrEqual( (float) $price, Prom_Dynamic_Pricing::apply_pair( (float) $price, null, '', $settings )[0], $price . ' / ' . $rounding );
+			}
+		}
+	}
+
+	public function test_fixed_amount_and_rounding_name_the_feed_currency(): void {
+		$this->assertStringContainsString( 'грн', Prom_Dynamic_Pricing::type_labels()['fixed'] );
+
+		\F2000CS\Marketplace_Registry::save_settings( 'prom', array( 'currency' => 'USD' ) );
+		$this->assertSame( 'USD', Prom_Dynamic_Pricing::currency_label() );
+		$this->assertStringContainsString( '+ USD', Prom_Dynamic_Pricing::type_labels()['fixed'] );
+		$this->assertStringContainsString( '10 USD', Prom_Dynamic_Pricing::rounding_labels()['10'] );
+	}
+
+	public function test_rules_cut_off_from_the_form_are_kept(): void {
+		$row = static function ( $value ): array {
+			return array(
+				'commission' => '',
+				'type'       => 'margin',
+				'value'      => $value,
+			);
+		};
+
+		Prom_Dynamic_Pricing::save_settings(
+			array(
+				'rules' => array(
+					'30807' => $row( 5 ),
+					'35506' => $row( 7 ),
+					'30503' => $row( 9 ),
+				),
+			)
+		);
+
+		// The form ends in the middle of the second row; the first is reset to 0.
+		$rules = Prom_Dynamic_Pricing::posted_rules(
+			array(
+				'30807' => $row( '0' ),
+				'35506' => array( 'commission' => '' ),
+			),
+			''
+		);
+		$saved = Prom_Dynamic_Pricing::save_settings( array( 'rules' => $rules ) )['rules'];
+		$this->assertArrayNotHasKey( '30807', $saved );
+		$this->assertSame( 7.0, $saved['35506']['value'] );
+		$this->assertSame( 9.0, $saved['30503']['value'] );
+
+		// The packed field carries every row and wins over the form fields.
+		$many = array();
+		for ( $i = 1; $i <= 500; $i++ ) {
+			$many[ 40000 + $i ] = $row( '3' );
+		}
+		$rules = Prom_Dynamic_Pricing::posted_rules( array( '35506' => $row( '1' ) ), (string) json_encode( $many ) );
+		$saved = Prom_Dynamic_Pricing::save_settings( array( 'rules' => $rules ) )['rules'];
+		$this->assertCount( 502, $saved );
+		$this->assertSame( 3.0, $saved['40500']['value'] );
+		$this->assertSame( 7.0, $saved['35506']['value'] );
+	}
 }

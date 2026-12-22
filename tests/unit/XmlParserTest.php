@@ -579,4 +579,38 @@ final class F2000CS_Unit_XmlParserTest extends F2000CS_Unit_TestCase {
 		$plain = F2000CS_Test_Reflection::invoke( $parser, 'extract_offer_data', array( simplexml_load_string( '<offer id="2"><name>Шапка</name><price>5</price></offer>' ) ) );
 		$this->assertSame( '', $plain['title_ru'], 'No _ua: the only name is not assumed Russian' );
 	}
+
+	/**
+	 * A term found only by its slug is used when it has the same name, not a similar one.
+	 *
+	 * @return void
+	 */
+	public function test_slug_match_needs_the_same_name() {
+		$parser = new \F2000CS\XML_Parser( 'x.xml', false );
+		$term   = static function ( string $name ) {
+			return (object) array(
+				'term_id' => 7,
+				'slug'    => 'xl',
+				'name'    => $name,
+			);
+		};
+		$same   = static function ( string $name, string $value ) use ( $parser, $term ): bool {
+			$method = new \ReflectionMethod( \F2000CS\XML_Parser::class, 'term_has_name' );
+
+			return $method->invoke( $parser, $term( $name ), $value );
+		};
+
+		$this->assertFalse( $same( 'XL', 'XL+' ) );
+		$this->assertFalse( $same( '7', '7½' ) );
+		$this->assertTrue( $same( '[:ru]XL[:]', 'XL' ) );
+		$this->assertTrue( $same( '[:uk]Чорний[:ru]Черный[:]', 'черный' ) );
+		$this->assertTrue( $same( 'S &amp; M', 'S & M' ) );
+
+		F2000CS_Test_State::$term_slugs['pa_size']['xl'] = $term( 'XL' );
+		$this->assertNull( F2000CS_Test_Reflection::invoke( $parser, 'find_attribute_term', array( 'XL+', 'pa_size' ) ) );
+		$this->assertSame( 7, F2000CS_Test_Reflection::invoke( $parser, 'find_attribute_term', array( 'XL', 'pa_size' ) )->term_id );
+
+		F2000CS_Test_State::$term_slugs['pa_size']['xl'] = $term( '[:ru]XL[:]' );
+		$this->assertSame( 7, F2000CS_Test_Reflection::invoke( $parser, 'find_attribute_term', array( 'XL', 'pa_size' ) )->term_id );
+	}
 }

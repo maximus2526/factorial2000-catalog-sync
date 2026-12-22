@@ -364,6 +364,11 @@ class XML_Parser {
 	);
 
 	/**
+	 * Language tags of the translator: "[:uk]Колір[:ru]Цвет[:]".
+	 */
+	const LANGUAGE_TAG_PATTERN = '/\[:[a-z]{2}(?:_[a-z]{2})?\]|\[:\]/i';
+
+	/**
 	 * Per-call overrides: feed attribute name => taxonomy (an existing parent's taxonomy).
 	 *
 	 * @var array<string,string>
@@ -412,7 +417,7 @@ class XML_Parser {
 		foreach ( (array) $rows as $row ) {
 			$name = (string) $row->attribute_name;
 			// "[:uk]Колір[:ru]Цвет[:]" matches in either language.
-			$parts = preg_split( '/\[:[a-z]{2}(?:_[a-z]{2})?\]|\[:\]/i', (string) $row->attribute_label );
+			$parts = preg_split( self::LANGUAGE_TAG_PATTERN, (string) $row->attribute_label );
 			foreach ( (array) $parts as $part ) {
 				$key = $this->normalize_attribute_label( (string) $part );
 				// The oldest attribute wins a shared label.
@@ -501,7 +506,9 @@ class XML_Parser {
 	 * Find an attribute term by its name or by the slug the import gives it.
 	 *
 	 * The name alone is not enough: with the translator active a stored name can be
-	 * "[:ru]S[:]", which get_term_by( 'name', 'S' ) never finds.
+	 * "[:ru]S[:]", which get_term_by( 'name', 'S' ) never finds. The slug alone is not
+	 * enough either: "XL+" and "XL" (or "7½" and "7") share one, so a term found by its
+	 * slug counts only when its name, in any language, is the feed value.
 	 *
 	 * @param string $value    Term name from the feed.
 	 * @param string $taxonomy Taxonomy.
@@ -521,17 +528,58 @@ class XML_Parser {
 		$slug = $this->sanitize_slug( $value );
 		if ( '' !== $slug ) {
 			$term = get_term_by( 'slug', $slug, $taxonomy );
-			if ( is_object( $term ) && ! empty( $term->term_id ) ) {
+			if ( is_object( $term ) && ! empty( $term->term_id ) && $this->term_has_name( $term, $value ) ) {
 				return $term;
 			}
 		}
 
+		// term_exists() matches the slug too, hence the same check.
 		$found = term_exists( $value, $taxonomy );
 		if ( is_array( $found ) && ! empty( $found['term_id'] ) ) {
-			return $this->term_object( (int) $found['term_id'], $taxonomy, $value );
+			$term = $this->term_object( (int) $found['term_id'], $taxonomy, $value );
+			if ( $this->term_has_name( $term, $value ) ) {
+				return $term;
+			}
+		}
+
+		// A tagged name whose slug belongs to another term ("[:uk]XL+[:]" with the slug xl-2).
+		if ( f2000cs_translator_active() && function_exists( 'get_terms' ) ) {
+			$terms = get_terms(
+				array(
+					'taxonomy'   => $taxonomy,
+					'hide_empty' => false,
+					'search'     => $value,
+				)
+			);
+
+			foreach ( is_array( $terms ) ? $terms : array() as $term ) {
+				if ( is_object( $term ) && $this->term_has_name( $term, $value ) ) {
+					return $term;
+				}
+			}
 		}
 
 		return null;
+	}
+
+	/**
+	 * Whether a term's name, in any of its languages, is the given value.
+	 *
+	 * @param object $term  Term.
+	 * @param string $value Feed value.
+	 * @return bool
+	 */
+	private function term_has_name( $term, string $value ): bool {
+		$want  = $this->normalize_attribute_label( html_entity_decode( $value, ENT_QUOTES, 'UTF-8' ) );
+		$parts = preg_split( self::LANGUAGE_TAG_PATTERN, html_entity_decode( (string) ( $term->name ?? '' ), ENT_QUOTES, 'UTF-8' ) );
+
+		foreach ( (array) $parts as $part ) {
+			if ( '' !== trim( (string) $part ) && $this->normalize_attribute_label( (string) $part ) === $want ) {
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 	/**

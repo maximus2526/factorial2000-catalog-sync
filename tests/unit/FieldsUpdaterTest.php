@@ -349,4 +349,68 @@ final class F2000CS_Unit_FieldsUpdaterTest extends F2000CS_Unit_TestCase {
 		$this->assertSame( 2, $result['not_found'] );
 		$this->assertSame( 0, $result['skipped'] );
 	}
+
+	/**
+	 * Product stub with managed stock.
+	 *
+	 * @param int    $quantity   Current quantity.
+	 * @param string $backorders Backorders setting.
+	 * @return object
+	 */
+	private function managed_product( int $quantity, string $backorders = 'no' ) {
+		return new class( $quantity, $backorders ) {
+			/** @var int */
+			private $quantity;
+			/** @var string */
+			private $backorders;
+
+			/**
+			 * @param int    $quantity   Quantity.
+			 * @param string $backorders Backorders.
+			 */
+			public function __construct( $quantity, $backorders ) {
+				$this->quantity   = $quantity;
+				$this->backorders = $backorders;
+			}
+
+			/** @return bool */
+			public function get_manage_stock() {
+				return true;
+			}
+
+			/** @return int */
+			public function get_stock_quantity() {
+				return $this->quantity;
+			}
+
+			/** @return string */
+			public function get_backorders() {
+				return $this->backorders;
+			}
+		};
+	}
+
+	/**
+	 * The quantity field alone keeps the stock status in line with the quantity.
+	 *
+	 * @return void
+	 */
+	public function test_quantity_update_moves_the_stock_status() {
+		$run = function ( int $old, string $status, int $new, array $fields = array( 'stock_quantity' ), string $backorders = 'no' ) {
+			F2000CS_Test_State::$products[42] = $this->managed_product( $old, $backorders );
+			update_post_meta( 42, '_stock_status', $status );
+			$updater = new Fields_Updater( 'x.xml', 'P_', $fields );
+			$offer   = simplexml_load_string( '<offer id="1" available="true"><quantity_in_stock>' . $new . '</quantity_in_stock></offer>' );
+			$changed = F2000CS_Test_Reflection::invoke( $updater, 'update_stock_quantity', array( 42, $offer ) );
+
+			return array( $changed, get_post_meta( 42, '_stock_status', true ) );
+		};
+
+		$this->assertSame( array( true, 'outofstock' ), $run( 3, 'instock', 0 ), 'Sold out' );
+		$this->assertSame( array( true, 'instock' ), $run( 0, 'outofstock', 5 ), 'Restocked' );
+		$this->assertSame( array( true, 'onbackorder' ), $run( 3, 'instock', 0, array( 'stock_quantity' ), 'notify' ), 'Backorders allowed' );
+		$this->assertSame( array( true, 'outofstock' ), $run( 0, 'instock', 0 ), 'Left on sale with 0 by an earlier version' );
+		$this->assertSame( array( false, 'outofstock' ), $run( 5, 'outofstock', 5 ), 'Same quantity: a status set elsewhere stays' );
+		$this->assertSame( array( true, 'outofstock' ), $run( 0, 'outofstock', 5, array( 'status', 'stock_quantity' ) ), 'The status field follows «available»' );
+	}
 }

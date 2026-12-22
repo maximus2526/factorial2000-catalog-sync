@@ -388,8 +388,17 @@ class Prom_Dynamic_Pricing {
 
 		list( $new_price, $new_old ) = f2000cs_adjust_price_pair( (float) $price, $old_in, $adjust );
 
-		$rounding  = (string) ( $settings['rounding'] ?? 'none' );
-		$new_price = self::round_price( (float) $new_price, $rounding );
+		$rounding = (string) ( $settings['rounding'] ?? 'none' );
+		$rounded  = self::round_price( (float) $new_price, $rounding );
+
+		// Rounding must not eat the surcharge: 4 UAH + 15 % = 4.71 would become 0 «до 10».
+		// A price that would fall below the site's stays exact.
+		if ( $rounded < (float) $price ) {
+			$rounding = 'none';
+			$rounded  = self::round_price( (float) $new_price, $rounding );
+		}
+
+		$new_price = $rounded;
 
 		if ( null === $old_price || $old_in <= 0 ) {
 			return array( $new_price, $old_price );
@@ -527,7 +536,8 @@ class Prom_Dynamic_Pricing {
 		return array(
 			'margin' => __( 'Маржа (%)', 'factorial2000-catalog-sync' ),
 			'markup' => __( 'Націнка (%)', 'factorial2000-catalog-sync' ),
-			'fixed'  => __( 'Стала ціна (+ грн)', 'factorial2000-catalog-sync' ),
+			/* translators: %s: currency, e.g. грн or USD */
+			'fixed'  => sprintf( __( 'Стала ціна (+ %s)', 'factorial2000-catalog-sync' ), self::currency_label() ),
 		);
 	}
 
@@ -549,12 +559,28 @@ class Prom_Dynamic_Pricing {
 	 * @return array<string,string>
 	 */
 	public static function rounding_labels(): array {
-		return array(
+		$labels = array(
 			'none' => __( 'Без округлення (копійки)', 'factorial2000-catalog-sync' ),
-			'1'    => __( 'Округлювати до 1 грн', 'factorial2000-catalog-sync' ),
-			'5'    => __( 'Округлювати до 5 грн', 'factorial2000-catalog-sync' ),
-			'10'   => __( 'Округлювати до 10 грн', 'factorial2000-catalog-sync' ),
 		);
+
+		foreach ( array( '1', '5', '10' ) as $step ) {
+			/* translators: 1: step, 2: currency, e.g. грн or USD */
+			$labels[ $step ] = sprintf( __( 'Округлювати до %1$s %2$s', 'factorial2000-catalog-sync' ), $step, self::currency_label() );
+		}
+
+		return $labels;
+	}
+
+	/**
+	 * Currency of the prices in the Prom feed: fixed amounts and rounding are in it.
+	 *
+	 * @return string грн, or the currency code.
+	 */
+	public static function currency_label(): string {
+		$settings = Marketplace_Registry::settings( 'prom' );
+		$currency = strtoupper( Marketplace_Form::resolve( (string) ( $settings['currency'] ?? '{wc_currency}' ) ) );
+
+		return in_array( $currency, array( '', 'UAH' ), true ) ? __( 'грн', 'factorial2000-catalog-sync' ) : $currency;
 	}
 
 	/**
@@ -696,13 +722,20 @@ class Prom_Dynamic_Pricing {
 				<?php esc_html_e( 'коригування цін у «Оновленні XML» формує ціну сайту від ціни постачальника, а «Динамічні ціни Prom» застосовуються послідовно поверх уже готової ціни сайту (тобто націнка/маржа сайту і націнка/маржа Prom накладаються одна на одну).', 'factorial2000-catalog-sync' ); ?>
 			</p>
 			<p class="description">
-				<?php esc_html_e( 'Маржа (%) рахується за формулою ціна / (1 − % / 100) і точно компенсує комісію Prom з ціни продажу: наприклад, при ціні сайту 1 000 грн і маржі 15% у вигрузку піде 1 176,47 грн — після списання 15% комісії Prom вам залишиться рівно 1 000 грн. Націнка (%) рахується як ціна × (1 + % / 100), стала ціна — додає фіксовану суму у гривнях.', 'factorial2000-catalog-sync' ); ?>
+				<?php esc_html_e( 'Маржа (%) рахується за формулою ціна / (1 − % / 100) і точно компенсує комісію Prom з ціни продажу: наприклад, при ціні сайту 1 000 грн і маржі 15% у вигрузку піде 1 176,47 грн — після списання 15% комісії Prom вам залишиться рівно 1 000 грн. Націнка (%) рахується як ціна × (1 + % / 100), стала ціна — додає фіксовану суму у валюті вигрузки.', 'factorial2000-catalog-sync' ); ?>
 			</p>
+			<?php if ( __( 'грн', 'factorial2000-catalog-sync' ) !== self::currency_label() ) : ?>
+				<p class="description">
+					<strong><?php echo esc_html( sprintf( /* translators: %s: currency code */ __( 'Ціни у вигрузці — в %s: стала сума й округлення теж у цій валюті, не в гривнях.', 'factorial2000-catalog-sync' ), self::currency_label() ) ); ?></strong>
+				</p>
+			<?php endif; ?>
 		</div>
 
 		<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" class="f2000cs-prom-pricing-form">
 			<input type="hidden" name="action" value="f2000cs_prom_pricing_save">
 			<?php wp_nonce_field( 'f2000cs_prom_pricing_save', 'f2000cs_prom_pricing_nonce' ); ?>
+			<?php // The script packs the table into this one field: PHP drops form fields past max_input_vars. ?>
+			<input type="hidden" name="prom_pricing_rules" value="" data-f2000cs-pricing-rules>
 
 			<div class="card f2000cs-mp-card">
 				<h3><?php esc_html_e( 'Загальні налаштування', 'factorial2000-catalog-sync' ); ?></h3>
@@ -826,6 +859,31 @@ class Prom_Dynamic_Pricing {
 	}
 
 	/**
+	 * Rules of the submitted table over the saved ones.
+	 *
+	 * A category the request does not carry in full (a form cut off at max_input_vars, or
+	 * one that appeared after the page was opened) keeps its saved rule. A row reset to 0
+	 * is in the request, so it is still removed.
+	 *
+	 * @param mixed  $fields Rows posted as form fields.
+	 * @param string $packed The same rows as JSON ('' without JavaScript).
+	 * @return array<string,array>
+	 */
+	public static function posted_rules( $fields, string $packed ): array {
+		$decoded = '' !== $packed ? json_decode( $packed, true ) : null;
+		$posted  = array();
+
+		foreach ( is_array( $decoded ) ? $decoded : (array) $fields as $cid => $rule ) {
+			if ( is_array( $rule ) && isset( $rule['commission'], $rule['type'], $rule['value'] ) ) {
+				$posted[ $cid ] = $rule;
+			}
+		}
+
+		// Ids are numeric: «+» keeps them, array_merge() would renumber.
+		return $posted + self::settings()['rules'];
+	}
+
+	/**
 	 * Handle saving dynamic pricing settings.
 	 *
 	 * @return void
@@ -845,6 +903,10 @@ class Prom_Dynamic_Pricing {
 
 		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Sanitized field by field inside save_settings().
 		$raw = isset( $_POST['prom_pricing'] ) && is_array( $_POST['prom_pricing'] ) ? wp_unslash( $_POST['prom_pricing'] ) : array();
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- JSON, sanitized field by field inside save_settings().
+		$packed = isset( $_POST['prom_pricing_rules'] ) ? (string) wp_unslash( $_POST['prom_pricing_rules'] ) : '';
+
+		$raw['rules'] = self::posted_rules( $raw['rules'] ?? array(), $packed );
 		self::save_settings( $raw );
 
 		add_settings_error( 'f2000cs_marketplace', 'prom_pricing_saved', __( 'Динамічні ціни Prom збережено. Перегенеруйте вигрузку, щоб застосувати нові ціни у файлі.', 'factorial2000-catalog-sync' ), 'updated' );
