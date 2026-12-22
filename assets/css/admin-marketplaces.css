@@ -363,6 +363,21 @@
 	color: var(--f2000cs-red);
 }
 
+.f2000cs-marketplaces .f2000cs-mp-google-name,
+.f2000cs-marketplaces .f2000cs-mp-google-names li {
+	overflow-wrap: anywhere;
+}
+
+.f2000cs-marketplaces .f2000cs-mp-google-names li {
+	margin: 0;
+	padding: 6px 10px;
+	border-bottom: 1px solid var(--f2000cs-border-light);
+}
+
+.f2000cs-marketplaces .f2000cs-mp-google-names li:last-child {
+	border-bottom: 0;
+}
+
 .f2000cs-marketplaces .f2000cs-mp-progress {
 	margin-left: 10px;
 }

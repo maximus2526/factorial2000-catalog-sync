@@ -40,6 +40,11 @@ abstract class Marketplace_Feed {
 	const MAX_EXAMPLES = 5;
 
 	/**
+	 * Brand values that mean «no brand».
+	 */
+	const PLACEHOLDER_BRANDS = array( 'n/a', 'na', 'generic', 'no brand', 'nobrand', 'none', 'unknown', '-', 'без бренду', 'без бренда', 'невідомий виробник', 'невідомий', 'неизвестный производитель', 'неизвестный' );
+
+	/**
 	 * Stable machine id ("prom").
 	 *
 	 * @return string
@@ -295,7 +300,7 @@ abstract class Marketplace_Feed {
 
 				case 'textarea':
 				case 'category_map':
-					$out[ $key ] = null === $value ? (string) $default : $this->sanitize_multiline( (string) $value );
+					$out[ $key ] = null === $value ? (string) $default : $this->sanitize_multiline( (string) $value, ! empty( $field['paths'] ) );
 					break;
 
 				case 'select':
@@ -378,13 +383,19 @@ abstract class Marketplace_Feed {
 	 * Sanitize a textarea line by line (keeps line breaks).
 	 *
 	 * @param string $value Raw text.
+	 * @param bool   $paths Whether lines may be URL paths: sanitize_text_field() would cut «%D0%BF»
+	 *                      out of a path copied from the browser, so it is decoded first.
 	 * @return string
 	 */
-	protected function sanitize_multiline( string $value ): string {
+	protected function sanitize_multiline( string $value, bool $paths = false ): string {
 		$lines = preg_split( '/\r\n|\r|\n/', $value );
 		$out   = array();
 
 		foreach ( (array) $lines as $line ) {
+			if ( $paths && '/' === substr( ltrim( $line ), 0, 1 ) ) {
+				$line = rawurldecode( $line );
+			}
+
 			$line = sanitize_text_field( $line );
 
 			if ( '' !== $line ) {
@@ -420,6 +431,95 @@ abstract class Marketplace_Feed {
 		}
 
 		return $out;
+	}
+
+	// ------------------------------------------------------------------
+	// Settings and logic several feeds share
+	// ------------------------------------------------------------------
+
+	/**
+	 * Schema of the «description_cleanup» setting: what to cut out of descriptions.
+	 *
+	 * @param string $group Section of the form.
+	 * @return array<string,mixed>
+	 */
+	protected static function description_cleanup_field( string $group ): array {
+		return array(
+			'group'       => $group,
+			'type'        => 'textarea',
+			'paths'       => true,
+			'label'       => __( 'Прибрати з описів', 'factorial2000-catalog-sync' ),
+			'description' => __( 'Впишіть текст — абзаци, у яких він є, не потраплять у вигрузку (наприклад «Дивіться також»). По одному тексту в рядку. Для досвідчених: «.назва-класу» прибирає елементи з цим CSS-класом, «/шлях/» — абзаци з посиланням на таку адресу.', 'factorial2000-catalog-sync' ),
+			'default'     => '',
+		);
+	}
+
+	/**
+	 * Schema of the «preferred_brands» setting: which brand to send when a product has several.
+	 *
+	 * @param string $group Section of the form.
+	 * @return array<string,mixed>
+	 */
+	protected static function preferred_brands_field( string $group ): array {
+		return array(
+			'group'       => $group,
+			'type'        => 'text',
+			'label'       => __( 'Пріоритетні бренди', 'factorial2000-catalog-sync' ),
+			'description' => __( 'У вигрузку йде один бренд на товар. Якщо в товара їх кілька, береться перший із цього списку, а якщо жодного немає в списку — перший у товара. Назви як на сайті, через кому, наприклад «Бренд А, Бренд Б».', 'factorial2000-catalog-sync' ),
+			'default'     => '',
+		);
+	}
+
+	/**
+	 * Brands of a comma-separated list.
+	 *
+	 * A comma escaped as "\," or before a company form («Acme, Inc.») belongs to the name.
+	 *
+	 * @param string $text List in one language.
+	 * @return array<int,string>
+	 */
+	public static function split_brands( string $text ): array {
+		$out = array();
+
+		foreach ( (array) preg_split( '/(?<!\\\\),(?!\s*(?:inc|ltd|llc|llp|plc|corp|gmbh)\b\.?\s*(?:,|$))/iu', $text ) as $part ) {
+			$part = Marketplace_Text::clean( str_replace( '\\,', ',', (string) $part ) );
+
+			if ( '' !== $part ) {
+				$out[] = $part;
+			}
+		}
+
+		return $out;
+	}
+
+	/**
+	 * One brand out of a list: placeholders are dropped, then the first preferred brand the
+	 * product has wins, else its first brand.
+	 *
+	 * @param array<int,string> $brands    Brands of the product.
+	 * @param array<int,mixed>  $preferred Preferred brands, the most wanted first.
+	 * @return string '' when there is no real brand.
+	 */
+	public static function pick_brand( array $brands, array $preferred ): string {
+		$known = array();
+
+		foreach ( $brands as $brand ) {
+			$key = Marketplace_Text::lower( $brand );
+
+			if ( ! in_array( $key, self::PLACEHOLDER_BRANDS, true ) && ! isset( $known[ $key ] ) ) {
+				$known[ $key ] = $brand;
+			}
+		}
+
+		foreach ( $preferred as $wanted ) {
+			$key = Marketplace_Text::lower( Marketplace_Text::clean( $wanted ) );
+
+			if ( isset( $known[ $key ] ) ) {
+				return $known[ $key ];
+			}
+		}
+
+		return $known ? (string) reset( $known ) : '';
 	}
 
 	// ------------------------------------------------------------------

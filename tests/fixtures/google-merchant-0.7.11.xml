@@ -1,0 +1,127 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss xmlns:g="http://base.google.com/ns/1.0" version="2.0">
+  <channel>
+    <title>Магазин</title>
+    <link>https://shop.test</link>
+    <description>Магазин</description>
+      <item>
+        <g:id>gla_10</g:id>
+        <g:title>Куртка</g:title>
+        <g:description>Опис &amp; деталі Другий абзац</g:description>
+        <link>https://shop.test/product/k/</link>
+        <g:product_type>Чоловічий одяг &gt; Куртки</g:product_type>
+        <g:google_product_category>1604</g:google_product_category>
+        <g:image_link>https://shop.test/a.jpg</g:image_link>
+        <g:condition>new</g:condition>
+        <g:availability>in_stock</g:availability>
+        <g:price>1000.00 UAH</g:price>
+        <g:sale_price>899.50 UAH</g:sale_price>
+        <g:brand>Acme</g:brand>
+        <g:additional_image_link>https://shop.test/b.jpg</g:additional_image_link>
+        <g:identifier_exists>no</g:identifier_exists>
+        <g:gender>unisex</g:gender>
+        <g:age_group>adult</g:age_group>
+      </item>
+      <item>
+        <g:id>gla_21</g:id>
+        <g:title>Футболка жіноча - Чорний - M</g:title>
+        <g:description>Коротко</g:description>
+        <g:item_group_id>20</g:item_group_id>
+        <link>https://shop.test/product/f/?attribute_pa_x=21</link>
+        <g:product_type>Одяг &gt; Футболки</g:product_type>
+        <g:google_product_category>1604</g:google_product_category>
+        <g:image_link>https://shop.test/v21.jpg</g:image_link>
+        <g:condition>new</g:condition>
+        <g:availability>in_stock</g:availability>
+        <g:price>1000.00 UAH</g:price>
+        <g:brand>Типовий</g:brand>
+        <g:canonical_link>https://shop.test/product/f/</g:canonical_link>
+        <g:identifier_exists>no</g:identifier_exists>
+        <g:color>Чорний</g:color>
+        <g:size>M</g:size>
+        <g:gender>unisex</g:gender>
+        <g:age_group>adult</g:age_group>
+        <g:material>Бавовна</g:material>
+      </item>
+      <item>
+        <g:id>gla_22</g:id>
+        <g:title>Футболка жіноча - Чорний - 46,5</g:title>
+        <g:description>Коротко</g:description>
+        <g:item_group_id>20</g:item_group_id>
+        <link>https://shop.test/product/f/?attribute_pa_x=22</link>
+        <g:product_type>Одяг &gt; Футболки</g:product_type>
+        <g:google_product_category>1604</g:google_product_category>
+        <g:image_link>https://shop.test/v22.jpg</g:image_link>
+        <g:condition>new</g:condition>
+        <g:availability>out_of_stock</g:availability>
+        <g:price>1000.00 UAH</g:price>
+        <g:brand>Типовий</g:brand>
+        <g:canonical_link>https://shop.test/product/f/</g:canonical_link>
+        <g:identifier_exists>no</g:identifier_exists>
+        <g:color>Чорний</g:color>
+        <g:size>46,5</g:size>
+        <g:gender>unisex</g:gender>
+        <g:age_group>adult</g:age_group>
+        <g:material>Бавовна</g:material>
+      </item>
+      <item>
+        <g:id>gla_23</g:id>
+        <g:title>Футболка жіноча - Чорний</g:title>
+        <g:description>Коротко</g:description>
+        <g:item_group_id>20</g:item_group_id>
+        <link>https://shop.test/product/f/?attribute_pa_x=23</link>
+        <g:product_type>Одяг &gt; Футболки</g:product_type>
+        <g:google_product_category>1604</g:google_product_category>
+        <g:image_link>https://shop.test/m.jpg</g:image_link>
+        <g:condition>new</g:condition>
+        <g:availability>in_stock</g:availability>
+        <g:price>1000.00 UAH</g:price>
+        <g:brand>Типовий</g:brand>
+        <g:canonical_link>https://shop.test/product/f/</g:canonical_link>
+        <g:additional_image_link>https://shop.test/g.jpg</g:additional_image_link>
+        <g:identifier_exists>no</g:identifier_exists>
+        <g:color>Чорний</g:color>
+        <g:gender>unisex</g:gender>
+        <g:age_group>adult</g:age_group>
+        <g:material>Бавовна</g:material>
+      </item>
+      <item>
+        <g:id>gla_31</g:id>
+        <g:title>Футболка жіноча - Чорний</g:title>
+        <g:description>Коротко</g:description>
+        <g:item_group_id>30</g:item_group_id>
+        <link>https://shop.test/product/f/?attribute_pa_x=31</link>
+        <g:product_type>Кепки</g:product_type>
+        <g:google_product_category>1604</g:google_product_category>
+        <g:image_link>https://shop.test/v31.jpg</g:image_link>
+        <g:condition>new</g:condition>
+        <g:availability>in_stock</g:availability>
+        <g:price>1000.00 UAH</g:price>
+        <g:brand>Типовий</g:brand>
+        <g:canonical_link>https://shop.test/product/c/</g:canonical_link>
+        <g:identifier_exists>no</g:identifier_exists>
+        <g:color>Чорний</g:color>
+        <g:gender>unisex</g:gender>
+        <g:age_group>adult</g:age_group>
+      </item>
+      <item>
+        <g:id>gla_33</g:id>
+        <g:title>Футболка жіноча - Олива</g:title>
+        <g:description>Коротко</g:description>
+        <g:item_group_id>30</g:item_group_id>
+        <link>https://shop.test/product/f/?attribute_pa_x=33</link>
+        <g:product_type>Кепки</g:product_type>
+        <g:google_product_category>1604</g:google_product_category>
+        <g:image_link>https://shop.test/v33.jpg</g:image_link>
+        <g:condition>new</g:condition>
+        <g:availability>in_stock</g:availability>
+        <g:price>1000.00 UAH</g:price>
+        <g:brand>Типовий</g:brand>
+        <g:canonical_link>https://shop.test/product/c/</g:canonical_link>
+        <g:identifier_exists>no</g:identifier_exists>
+        <g:color>Олива</g:color>
+        <g:gender>unisex</g:gender>
+        <g:age_group>adult</g:age_group>
+      </item>
+  </channel>
+</rss>
