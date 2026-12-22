@@ -9,6 +9,7 @@
 
 defined( 'ABSPATH' ) || exit;
 
+use F2000CS\Google_Taxonomy;
 use F2000CS\Marketplace_Feed;
 use F2000CS\Marketplace_Form;
 use F2000CS\Marketplace_Job;
@@ -50,6 +51,90 @@ function f2000cs_marketplace_field_description( array $field ): void {
 	if ( ! empty( $field['description'] ) ) {
 		echo '<p class="description">' . esc_html( (string) $field['description'] ) . '</p>';
 	}
+}
+
+/**
+ * Name of the Google category a value stands for, or a warning.
+ *
+ * @param string $value   Number or text path.
+ * @param string $unknown What happens to a number that does not exist.
+ * @return void
+ */
+function f2000cs_marketplace_render_google_name( string $value, string $unknown ): void {
+	$check = Google_Taxonomy::check( $value );
+
+	if ( Google_Taxonomy::KNOWN === $check['status'] ) {
+		echo esc_html( $check['id'] . ' — ' . $check['path'] );
+	} elseif ( Google_Taxonomy::UNKNOWN_ID === $check['status'] ) {
+		echo '<strong class="f2000cs-mp-error">';
+		/* translators: %s: category number */
+		echo esc_html( sprintf( __( 'Номера %s немає в таксономії Google.', 'factorial2000-catalog-sync' ), $check['id'] ) . ' ' . $unknown );
+		echo '</strong>';
+	} else {
+		/* translators: %s: value from the settings */
+		echo esc_html( sprintf( __( '«%s» — не вдалося звірити з англійською таксономією Google; передається у фід як є.', 'factorial2000-catalog-sync' ), $value ) );
+	}
+}
+
+/**
+ * Line under the default Google category: what the saved value means.
+ *
+ * @param string $value Stored value.
+ * @return void
+ */
+function f2000cs_marketplace_render_google_category( string $value ): void {
+	$value = Marketplace_Text::clean( $value );
+
+	if ( '' === $value ) {
+		return;
+	}
+
+	echo '<p class="f2000cs-mp-google-name">' . esc_html__( 'Збережено:', 'factorial2000-catalog-sync' ) . ' ';
+	f2000cs_marketplace_render_google_name( $value, __( 'Категорія за замовчуванням не передається у фід.', 'factorial2000-catalog-sync' ) );
+	echo '</p>';
+}
+
+/**
+ * List under the rules: which Google category every saved rule leads to.
+ *
+ * A list, not a table: WordPress stacks table cells inside .form-table on phones.
+ *
+ * @param string $value Stored rules.
+ * @return void
+ */
+function f2000cs_marketplace_render_google_rules( string $value ): void {
+	$rules = Marketplace_Feed::parse_pairs( $value );
+
+	if ( ! $rules ) {
+		return;
+	}
+
+	$unknown = array_filter(
+		$rules,
+		static function ( $category ) {
+			return Google_Taxonomy::UNKNOWN_ID === Google_Taxonomy::check( $category )['status'];
+		}
+	);
+
+	// The list scrolls, so a broken rule at its end would go unnoticed.
+	if ( $unknown ) {
+		echo '<p class="f2000cs-mp-error"><strong>';
+		/* translators: %s: comma separated category numbers */
+		echo esc_html( sprintf( __( 'У правилах є номери, яких немає в таксономії Google: %s.', 'factorial2000-catalog-sync' ), implode( ', ', array_unique( $unknown ) ) ) );
+		echo '</strong></p>';
+	}
+	?>
+	<p><strong><?php esc_html_e( 'Що означають збережені правила', 'factorial2000-catalog-sync' ); ?></strong></p>
+	<ul class="f2000cs-mp-scroll f2000cs-mp-google-names">
+		<?php foreach ( $rules as $part => $category ) : ?>
+			<li>
+				<code><?php echo esc_html( (string) $part ); ?></code> →
+				<?php f2000cs_marketplace_render_google_name( $category, __( 'Правило пропускається: діє наступне, що збіглося, або категорія за замовчуванням.', 'factorial2000-catalog-sync' ) ); ?>
+			</li>
+		<?php endforeach; ?>
+	</ul>
+	<p class="description"><?php esc_html_e( 'Перевірте, чи назва відповідає вашим товарам: номер може існувати, але означати зовсім інше. Список оновлюється після збереження.', 'factorial2000-catalog-sync' ); ?></p>
+	<?php
 }
 
 /**
@@ -847,6 +932,12 @@ function f2000cs_marketplace_render_field( string $key, array $field, $value, ar
 			}
 
 			f2000cs_marketplace_field_description( $field );
+
+			if ( 'google' === ( $field['taxonomy'] ?? '' ) ) {
+				f2000cs_marketplace_render_google_category( (string) $value );
+			} elseif ( 'google_rules' === ( $field['taxonomy'] ?? '' ) ) {
+				f2000cs_marketplace_render_google_rules( (string) $value );
+			}
 			?>
 		</td>
 	</tr>

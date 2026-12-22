@@ -53,6 +53,7 @@ factorial2000-catalog-sync/
 │   │   ├── class-prom-feed.php, class-prom-variations.php, class-prom-*.php — Prom.ua YML
 │   │   ├── class-rozetka-feed.php   — ROZETKA YML (валюта+курс, унікальні назви, дозволений HTML, EAN/вага/габарити)
 │   │   ├── class-google-merchant-feed.php — Google Merchant Center RSS 2.0
+│   │   ├── class-google-taxonomy.php — довідник категорій Google (`data/google-taxonomy.tsv`, оновлює `bin/update-google-taxonomy.py`): назва за номером, відсутні номери не йдуть у фід
 │   │   ├── class-marketplace-description-cleanup.php — правила «прибрати з описів» (.клас, /шлях/, текст)
 │   │   └── class-marketplace-{feed,registry,job,storage,wc-source,fields,form,cli,text,category-tree}.php
 │   └── parsers/
