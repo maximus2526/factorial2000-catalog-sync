@@ -79,7 +79,7 @@ require_once __DIR__ . '/../includes/marketplace/class-prom-id-fill.php';
 require_once __DIR__ . '/../includes/marketplace/class-prom-chars-exchange.php';
 
 if ( ! defined( 'F2000CS_VERSION' ) ) {
-	define( 'F2000CS_VERSION', '0.7.11' );
+	define( 'F2000CS_VERSION', '0.7.12' );
 }
 
 if ( ! defined( 'F2000CS_DB_VERSION' ) ) {

@@ -5,7 +5,7 @@ Tags: woocommerce, xml import, dropshipping, prom, yml
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 0.7.11
+Stable tag: 0.7.12
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -62,6 +62,7 @@ Pro is a separate build of the same plugin that you install from your Freemius a
 * **Google Merchant Center feed.** RSS 2.0 with variations grouped by `g:item_group_id`, apparel attributes, Google categories by rules and GTIN only when its checksum is valid
 * **Prom categories picked by name.** The Prom category list is built in: search it when you map your store categories, set a default category, or choose a category for one product
 * **Recommended Prom characteristics.** For the selected Prom categories, a modal lists Prom's recommended characteristics and maps them to site attributes
+* **Prices by ProSale category.** With your Prom API key the plugin reads the ProSale category of every product and can add that category's commission (or your own margin, markup or amount) to the Prom feed prices only; site prices do not change
 * **A report on what was left out and why** (no price, no picture, no category, duplicate variations), with example SKUs; protection against publishing a feed that suddenly shrank
 * **Several suppliers** with their own XML links, SKU prefixes and settings
 * **Stock quantity updates** and more frequent syncs: every 5, 10, 15 or 30 minutes, hourly, or several times a day, without the manual-run limit
@@ -217,6 +218,9 @@ This service is provided by Freemius. Terms of Service: https://freemius.com/ter
 
 == Upgrade Notice ==
 
+= 0.7.12 =
+Import matches sizes and feed attributes to the ones your shop already has. Pro: marketplace feeds no longer stop half way on big catalogs, plus Prom.ua API, prices by ProSale category and Google category checks. Pro users: update the Pro build from your Freemius account.
+
 = 0.7.11 =
 Page cache purge after a sync (LiteSpeed Cache, WP Rocket) and the manual run result shows again. Pro adds the ROZETKA feed and product filter rules for every marketplace feed. Pro users: update the Pro build from your Freemius account.
 
@@ -253,6 +257,12 @@ Pro features moved to a separate Pro build. If you use a Pro license, stock quan
 == Changelog ==
 
 = 0.7.12 =
+Free:
+* Import: Russian parameter names («Размер», «Цвет») use the shop's existing attributes («Розмір», «Колір») instead of creating a second set.
+* Import: values such as `SoftShell|Поліестер` become separate attribute values; a variable product's name no longer ends with a stray comma.
+* Fixed: import could take a similar size for the same one (XL+ as XL).
+* With Factorial2000 Translator, imported Ukrainian and Russian texts are saved under their own languages.
+
 Pro:
 * Fixed: a marketplace feed build that ran out of memory or was stopped by the server stayed unfinished until the next schedule. It now goes on from the last saved place without duplicate or lost products, stops before the memory limit, and builds one feed per WP-Cron request. The page shows when the last build succeeded and warns about a stuck build or an old file.
 * New: Prom.ua API — the ProSale category of every product, prices by ProSale category («Динамічні ціни»), Prom product ids for the «Купити на Prom» button.
@@ -261,7 +271,10 @@ Pro:
 * New: the Google feed settings show the name of every Google category you typed; a number that does not exist is marked and not sent.
 * Fixed: updating only the quantity («Оновити окремі поля») left the old stock status.
 * Fixed: product filter rules — several names through a comma, sizes such as 46,5, categories with a comma in the name.
-* Fixed: import could take a similar size for the same one (XL+ as XL).
+* Fixed: an offer that left the supplier feed could come back on sale with its old quantity; the managed quantity is now set to 0 (while quantities are synced).
+* Changed: the Prom feed never gives a variation a size or colour it does not have. «Any size» variations are left out and listed in the report, and the main offer stays on the variation Prom first got.
+* Changed: links are removed from Prom descriptions (the text stays), as Prom requires.
+* New: WP-CLI commands to export, fill and restore Prom characteristics (`wp f2000cs prom chars-export`, `chars-import`, `chars-restore`).
 * New in the Google Merchant feed: product characteristics (`g:product_detail`), dates of a scheduled sale, more variation pictures from the product gallery when variations differ by size only, and removing site-only text from descriptions. On by default for new feeds only (description clean-up is off until you fill it in); a feed with saved settings stays as it was until you change them.
 * New: the Google feed can detect the gender from the product name and category — «Визначати автоматично» in the «Стать» setting. A gender you have chosen stays.
 * Changed: the Google feed sends one brand per product instead of a list, drops placeholders such as «Без бренду», and also reads the brand from the attributes «Торгова марка», «Производитель» and «Brand». This applies to existing feeds too.
