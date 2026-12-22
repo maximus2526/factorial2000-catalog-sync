@@ -629,7 +629,7 @@ class Google_Merchant_Feed extends Marketplace_Feed {
 				return false;
 			}
 
-			if ( ! Prom_Variations::is_size_related_axis( $key, $options[ $key ][0] ) && Prom_Variations::is_multi_choice_value( $options[ $key ][1] ) ) {
+			if ( ! self::is_size( $key, $options[ $key ][0] ) && Prom_Variations::is_multi_choice_value( $options[ $key ][1] ) ) {
 				return false;
 			}
 		}
@@ -650,7 +650,7 @@ class Google_Merchant_Feed extends Marketplace_Feed {
 		foreach ( Prom_Variations::collect_params( $row, true ) as $pair ) {
 			$key = Prom_Variations::normalized_attr_key( $pair[0] );
 
-			if ( isset( $axes[ $key ] ) && ! Prom_Variations::is_size_related_axis( $key, $pair[0] ) ) {
+			if ( isset( $axes[ $key ] ) && ! self::is_size( $key, $pair[0] ) ) {
 				$look[ $key ] = $key . '=' . Marketplace_Text::lower( $pair[1] );
 			}
 		}
@@ -1111,7 +1111,7 @@ class Google_Merchant_Feed extends Marketplace_Feed {
 			}
 
 			$mapped = Prom_Variations::is_color_related_axis( $nk, $name )
-				|| Prom_Variations::is_size_related_axis( $nk, $name )
+				|| self::is_size( $nk, $name )
 				|| ( $has_material && in_array( $nk, self::MATERIAL_KEYS, true ) )
 				|| ( $has_pattern && in_array( $nk, self::PATTERN_KEYS, true ) )
 				|| in_array( $nk, self::GENDER_KEYS, true )
@@ -1363,6 +1363,25 @@ class Google_Merchant_Feed extends Marketplace_Feed {
 	}
 
 	/**
+	 * Whether an attribute is a size.
+	 *
+	 * Prom's rule takes every name with "взуття" for a size, which is only right when nothing
+	 * else is said: "Взуття EU" is one, "Вид взуття" and "Матеріал взуття" are not.
+	 *
+	 * @param string $nk   Normalized name.
+	 * @param string $name Name.
+	 * @return bool
+	 */
+	private static function is_size( string $nk, string $name ): bool {
+		if ( ! Prom_Variations::is_size_related_axis( $nk, $name ) ) {
+			return false;
+		}
+
+		return 1 === preg_match( '/розмір|розмер|размер|razmer|size/u', $nk )
+			|| 1 === preg_match( '/^(?:взуття|обуви|обувь|eu|us|uk|ua|cm|см|євро|евро|номер|[^\p{L}])+$/u', $nk );
+	}
+
+	/**
 	 * Value of one kind of attribute among name/value pairs; the first single-valued match.
 	 *
 	 * @param array<int, array{0:string,1:string}> $pairs Attribute name/value pairs.
@@ -1381,7 +1400,7 @@ class Google_Merchant_Feed extends Marketplace_Feed {
 					break;
 
 				case 'size':
-					$match = Prom_Variations::is_size_related_axis( $nk, $name );
+					$match = self::is_size( $nk, $name );
 					break;
 
 				case 'material':

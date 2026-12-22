@@ -620,6 +620,58 @@ final class F2000CS_Unit_GoogleMerchantFeedTest extends F2000CS_Unit_TestCase {
 	}
 
 	/**
+	 * A footwear attribute is a size only when its name says so.
+	 *
+	 * @return void
+	 */
+	public function test_footwear_attributes_are_not_sizes() {
+		$size_of = function ( array $attributes ): string {
+			$row = $this->row();
+			$i   = 5;
+
+			foreach ( $attributes as $name => $value ) {
+				$row[ "Attribute {$i} name" ]     = $name;
+				$row[ "Attribute {$i} value(s)" ] = $value;
+				$row[ "Attribute {$i} visible" ]  = '1';
+				++$i;
+			}
+
+			return (string) $this->items(
+				array(
+					'kind' => 'simple',
+					'row'  => $row,
+				)
+			)[0]->size;
+		};
+
+		$this->assertSame( '', $size_of( array( 'Вид взуття' => 'Кросівки' ) ) );
+		$this->assertSame( '', $size_of( array( 'Матеріал взуття' => 'Шкіра' ) ) );
+		$this->assertSame( '', $size_of( array( 'Тип обуви' => 'Ботинки' ) ) );
+		$this->assertSame(
+			'42',
+			$size_of(
+				array(
+					'Вид взуття' => 'Кросівки',
+					'Розмір'     => '42',
+				)
+			)
+		);
+
+		foreach ( array( 'Розмір взуття', 'Размер обуви', 'Взуття', 'Взуття EU', 'Взуття (см)', 'Size', 'Розміри' ) as $name ) {
+			$this->assertSame( '46,5', $size_of( array( $name => '46,5' ) ), $name );
+		}
+
+		// On a variation it used to push the real size out.
+		$group                                  = $this->group( 'Чорний' );
+		$group['parent']['Attribute 5 name']    = 'Вид взуття';
+		$group['parent']['Attribute 5 value(s)'] = 'Кросівки';
+		$items                                  = $this->items( $group );
+
+		$this->assertSame( 'M', (string) $items[0]->size );
+		$this->assertSame( 'L', (string) $items[1]->size );
+	}
+
+	/**
 	 * Every brand attribute name gives the brand and is not a detail.
 	 *
 	 * @return void

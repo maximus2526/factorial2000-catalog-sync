@@ -257,6 +257,7 @@ Pro:
 * New in the Google Merchant feed: product characteristics (`g:product_detail`), dates of a scheduled sale, more variation pictures from the product gallery when variations differ by size only, and removing site-only text from descriptions. On by default for new feeds only (description clean-up is off until you fill it in); a feed with saved settings stays as it was until you change them.
 * New: the Google feed can detect the gender from the product name and category — «Визначати автоматично» in the «Стать» setting. A gender you have chosen stays.
 * Changed: the Google feed sends one brand per product instead of a list, drops placeholders such as «Без бренду», and also reads the brand from the attributes «Торгова марка», «Производитель» and «Brand». This applies to existing feeds too.
+* Fixed: the Google feed took attributes such as «Вид взуття» or «Матеріал взуття» for the size («Кросівки» instead of 42).
 
 = 0.7.11 =
 Free:
