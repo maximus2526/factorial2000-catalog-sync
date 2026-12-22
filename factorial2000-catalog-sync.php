@@ -114,7 +114,6 @@ if ( function_exists( 'f2000cs_fs' ) ) {
 		require_once F2000CS_PATH . 'admin/page-marketplaces.php';
 		\F2000CS\Prom_Term_Values_Admin::init();
 		\F2000CS\Marketplace_Fields::init();
-		\F2000CS\Google_Merchant_Feed::init();
 	}
 	require_once F2000CS_PATH . 'admin/premium-upsell.php';
 

@@ -55,11 +55,6 @@ class Google_Merchant_Feed extends Marketplace_Feed {
 	const MALE_WORDS   = array( 'чоловіч', 'мужск', 'для чоловіків', 'для мужчин' );
 
 	/**
-	 * Settings option of this feed (see Marketplace_Registry::option_name()).
-	 */
-	const OPTION = 'f2000cs_mp_google';
-
-	/**
 	 * Normalized attribute names for the optional apparel attributes.
 	 */
 	const MATERIAL_KEYS = array( 'матеріал', 'материал', 'material', 'тканина', 'ткань' );
@@ -339,133 +334,7 @@ class Google_Merchant_Feed extends Marketplace_Feed {
 					'label' => __( 'Інше мета-поле…', 'factorial2000-catalog-sync' ),
 				),
 			),
-			'crawl_variation_pages' => array(
-				'group'       => 'advanced',
-				'type'        => 'checkbox',
-				'label'       => __( 'Сторінки різновидів', 'factorial2000-catalog-sync' ),
-				'checkbox'    => __( 'Дозволити Google сканувати сторінки різновидів', 'factorial2000-catalog-sync' ),
-				'description' => __( 'Посилання у фіді ведуть на сторінку різновиду (?attribute_pa_…=…). Merchant Center перевіряє цю сторінку, тому вона не має бути закрита в robots.txt чи через noindex. Додає Allow у robots.txt і знімає noindex Rank Math з таких сторінок. Якщо в корені сайту лежить файл robots.txt, сервер віддає його, а не robots.txt WordPress: тоді рядки Allow треба внести у файл.', 'factorial2000-catalog-sync' ),
-				'default'     => '0',
-			),
 		);
-	}
-
-	// ------------------------------------------------------------------
-	// Site hooks
-	// ------------------------------------------------------------------
-
-	/**
-	 * Hooks that keep the feed's landing pages crawlable.
-	 *
-	 * The settings are read only when a hook fires, so other requests do not load them.
-	 *
-	 * @return void
-	 */
-	public static function init(): void {
-		add_filter( 'robots_txt', array( __CLASS__, 'filter_robots_txt' ), 30, 2 );
-		add_filter( 'rank_math/frontend/robots', array( __CLASS__, 'filter_rank_math_robots' ), 99 );
-	}
-
-	/**
-	 * Whether the "crawl variation pages" setting is on.
-	 *
-	 * @return bool
-	 */
-	private static function crawl_variation_pages(): bool {
-		$saved = get_option( self::OPTION, array() );
-
-		return is_array( $saved ) && '1' === (string) ( $saved['crawl_variation_pages'] ?? '0' );
-	}
-
-	/**
-	 * Product URL base without slashes ("product" by default).
-	 *
-	 * @return string
-	 */
-	private static function product_base(): string {
-		$base = 'product';
-
-		if ( function_exists( 'wc_get_permalink_structure' ) ) {
-			$structure = (array) wc_get_permalink_structure();
-			$path      = trim( (string) ( $structure['product_base'] ?? '' ), '/' );
-
-			// "shop/%product_cat%" style bases cannot be written as one robots.txt prefix.
-			if ( '' !== $path && false === strpos( $path, '%' ) ) {
-				$base = $path;
-			}
-		}
-
-		return $base;
-	}
-
-	/**
-	 * Allow lines for variation URLs, added under "User-agent: *".
-	 *
-	 * @param string $output robots.txt.
-	 * @param bool   $is_public Whether the site is public.
-	 * @return string
-	 */
-	public static function filter_robots_txt( $output, $is_public = true ): string {
-		$output = (string) $output;
-
-		if ( ! $is_public || ! self::crawl_variation_pages() ) {
-			return $output;
-		}
-
-		$base  = self::product_base();
-		$lines = array();
-
-		// The second line covers language prefixes such as /ru/product/.
-		foreach ( array( '/' . $base . '/*?attribute_pa_', '/*/' . $base . '/*?attribute_pa_' ) as $path ) {
-			if ( false === strpos( $output, 'Allow: ' . $path ) ) {
-				$lines[] = 'Allow: ' . $path;
-			}
-		}
-
-		if ( ! $lines ) {
-			return $output;
-		}
-
-		$block = implode( "\n", $lines ) . "\n";
-		$with  = preg_replace( '/^(User-agent:\s*\*[ \t]*\r?\n)/mi', '$1' . $block, $output, 1, $count );
-
-		if ( is_string( $with ) && $count > 0 ) {
-			return $with;
-		}
-
-		return rtrim( $output ) . "\n\nUser-agent: *\n" . $block;
-	}
-
-	/**
-	 * Rank Math robots meta: a product page opened with variation attributes stays indexable.
-	 *
-	 * @param mixed $robots Robots directives.
-	 * @return mixed
-	 */
-	public static function filter_rank_math_robots( $robots ) {
-		if ( ! is_array( $robots ) || ! isset( $robots['noindex'] ) || ! function_exists( 'is_product' ) || ! is_product() ) {
-			return $robots;
-		}
-
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only check of the URL.
-		$keys          = array_keys( (array) $_GET );
-		$has_attribute = false;
-
-		foreach ( $keys as $key ) {
-			if ( 0 === strpos( (string) $key, 'attribute_' ) ) {
-				$has_attribute = true;
-				break;
-			}
-		}
-
-		if ( ! $has_attribute || ! self::crawl_variation_pages() ) {
-			return $robots;
-		}
-
-		unset( $robots['noindex'] );
-		$robots['index'] = 'index';
-
-		return $robots;
 	}
 
 	// ------------------------------------------------------------------

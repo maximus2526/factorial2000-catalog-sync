@@ -485,7 +485,7 @@ final class F2000CS_Unit_GoogleMerchantFeedTest extends F2000CS_Unit_TestCase {
 		Marketplace_Registry::reset();
 		Marketplace_Registry::register( new Google_Merchant_Feed() );
 		update_option(
-			Google_Merchant_Feed::OPTION,
+			Marketplace_Registry::option_name( 'google' ),
 			array(
 				'description_cleanup' => ".rechovyk-prod-guide\n/poshyreni-pytannia/",
 				'preferred_brands'    => 'Militex',
@@ -534,7 +534,7 @@ final class F2000CS_Unit_GoogleMerchantFeedTest extends F2000CS_Unit_TestCase {
 	}
 
 	// ------------------------------------------------------------------
-	// Settings and crawl hooks
+	// Settings
 	// ------------------------------------------------------------------
 
 	/**
@@ -550,7 +550,6 @@ final class F2000CS_Unit_GoogleMerchantFeedTest extends F2000CS_Unit_TestCase {
 		$this->assertSame( 'single_color', $defaults['variation_images'] );
 		$this->assertSame( '10', $defaults['product_details'] );
 		$this->assertSame( '', $defaults['preferred_brands'] );
-		$this->assertSame( '0', $defaults['crawl_variation_pages'] );
 
 		$saved = $feed->sanitize(
 			array(
@@ -560,60 +559,5 @@ final class F2000CS_Unit_GoogleMerchantFeedTest extends F2000CS_Unit_TestCase {
 		);
 		$this->assertSame( '30', $saved['product_details'] );
 		$this->assertSame( 'single_color', $saved['variation_images'] );
-	}
-
-	/**
-	 * Allow lines go under "User-agent: *" once, only when the setting is on.
-	 *
-	 * @return void
-	 */
-	public function test_robots_txt() {
-		$robots = "User-agent: *\nDisallow: /wp-admin/\n";
-
-		$this->assertSame( $robots, Google_Merchant_Feed::filter_robots_txt( $robots, true ), 'Setting off' );
-
-		update_option( Google_Merchant_Feed::OPTION, array( 'crawl_variation_pages' => '1' ) );
-
-		$this->assertSame( "User-agent: *\nAllow: /product/*?attribute_pa_\nAllow: /*/product/*?attribute_pa_\nDisallow: /wp-admin/\n", Google_Merchant_Feed::filter_robots_txt( $robots, true ) );
-		$this->assertSame( $robots, Google_Merchant_Feed::filter_robots_txt( $robots, false ), 'Private site' );
-
-		$theme = "User-agent: *\nAllow: /product/*?attribute_pa_\nDisallow: /wp-admin/\n";
-		$this->assertSame( "User-agent: *\nAllow: /*/product/*?attribute_pa_\nAllow: /product/*?attribute_pa_\nDisallow: /wp-admin/\n", Google_Merchant_Feed::filter_robots_txt( $theme, true ), 'A line already there is not repeated' );
-
-		$this->assertSame( "Disallow: /x/\n\nUser-agent: *\nAllow: /product/*?attribute_pa_\nAllow: /*/product/*?attribute_pa_\n", Google_Merchant_Feed::filter_robots_txt( "Disallow: /x/\n", true ) );
-	}
-
-	/**
-	 * A variation URL of a product page stays indexable.
-	 *
-	 * @return void
-	 */
-	public function test_rank_math_robots() {
-		$noindex = array(
-			'noindex' => 'noindex',
-			'follow'  => 'follow',
-		);
-
-		F2000CS_Test_State::$is_product = true;
-		$_GET                           = array( 'attribute_pa_size' => 'm' );
-
-		$this->assertSame( $noindex, Google_Merchant_Feed::filter_rank_math_robots( $noindex ), 'Setting off' );
-
-		update_option( Google_Merchant_Feed::OPTION, array( 'crawl_variation_pages' => '1' ) );
-
-		$this->assertSame(
-			array(
-				'follow' => 'follow',
-				'index'  => 'index',
-			),
-			Google_Merchant_Feed::filter_rank_math_robots( $noindex )
-		);
-
-		$_GET = array( 'filter_color' => 'black' );
-		$this->assertSame( $noindex, Google_Merchant_Feed::filter_rank_math_robots( $noindex ), 'Other parameters keep noindex' );
-
-		F2000CS_Test_State::$is_product = false;
-		$_GET                           = array( 'attribute_pa_size' => 'm' );
-		$this->assertSame( $noindex, Google_Merchant_Feed::filter_rank_math_robots( $noindex ), 'Not a product page' );
 	}
 }
