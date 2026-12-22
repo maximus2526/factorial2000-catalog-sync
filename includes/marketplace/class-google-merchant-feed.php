@@ -299,6 +299,7 @@ class Google_Merchant_Feed extends Marketplace_Feed {
 			),
 			'google_category'       => array(
 				'group'       => 'categories',
+				'taxonomy'    => 'google',
 				'type'        => 'preset',
 				'label'       => __( 'Категорія Google за замовчуванням', 'factorial2000-catalog-sync' ),
 				'description' => __( 'Таксономія Google (google_product_category): номер або повний шлях англійською. Список: https://www.google.com/basepages/producttype/taxonomy-with-ids.en-US.txt', 'factorial2000-catalog-sync' ),
@@ -316,9 +317,10 @@ class Google_Merchant_Feed extends Marketplace_Feed {
 			),
 			'google_category_rules' => array(
 				'group'       => 'categories',
+				'taxonomy'    => 'google_rules',
 				'type'        => 'textarea',
 				'label'       => __( 'Правила: категорія магазину → категорія Google', 'factorial2000-catalog-sync' ),
-				'description' => __( 'По одному правилу в рядку: частина шляху категорії=номер Google, наприклад «одяг>куртки=5598» або «взуття=187». Спрацьовує перше правило, що збіглося; решті товарів дістається категорія за замовчуванням.', 'factorial2000-catalog-sync' ),
+				'description' => __( 'По одному правилу в рядку: частина шляху категорії=номер Google, наприклад «одяг>куртки=5598» або «взуття=187». Спрацьовує перше правило, що збіглося; решті товарів дістається категорія за замовчуванням. Правило з номером, якого немає в таксономії Google, пропускається.', 'factorial2000-catalog-sync' ),
 				'default'     => '',
 			),
 			'mpn_meta_key'          => array(
@@ -1415,6 +1417,14 @@ class Google_Merchant_Feed extends Marketplace_Feed {
 	/**
 	 * Google category of a product: the first matching rule, else the default.
 	 *
+	 * A number that is not in Google's taxonomy is never sent. A rule with such a number
+	 * counts as a rule without a value: it is passed over and the search goes on with the
+	 * next matching rule, exactly as parse_pairs() already treats "path=" lines. Rules go
+	 * from narrow to broad ("gear>lamps", then "gear"), so the next match is normally the
+	 * parent category: less exact but true. Jumping straight to the default would be
+	 * worse, because the default describes the shop as a whole and can be a different
+	 * kind of goods. An unknown default is left out, and Google picks the category itself.
+	 *
 	 * @param string              $path     Category path "A > B".
 	 * @param array<string,mixed> $settings Settings.
 	 * @return string
@@ -1430,12 +1440,14 @@ class Google_Merchant_Feed extends Marketplace_Feed {
 			foreach ( self::parse_pairs( (string) $settings['google_category_rules'] ) as $part => $category ) {
 				$needle = $normalize( (string) $part );
 
-				if ( '' !== $needle && false !== strpos( $haystack, $needle ) ) {
-					return Marketplace_Text::clean( $category );
+				if ( '' !== $needle && false !== strpos( $haystack, $needle ) && Google_Taxonomy::is_sendable( $category ) ) {
+					return $category;
 				}
 			}
 		}
 
-		return Marketplace_Text::clean( $settings['google_category'] );
+		$default = Marketplace_Text::clean( $settings['google_category'] );
+
+		return Google_Taxonomy::is_sendable( $default ) ? $default : '';
 	}
 }
